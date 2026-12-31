@@ -35,5 +35,7 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | | |
 | --- | --- |
 | The ring stays for minutes | It gives up after 150 seconds and shows the desktop. The reason is in `/var/log/q3s/loading.txt` |
-| The left screen is black after sleep | Restart. Leave automatic sleep off |
+| The left screen is black after sleep | Fixed in 0.5. Before that: restart, and leave automatic sleep off |
+| A game such as Beat Saber is upside down | Fixed in 0.5: SteamVR did not know a room |
+| The picture sticks to your head, the controllers do nothing | Head tracking is not running. `cat /run/quest3-tracking` in the terminal should say `ready` |
 | It restarts by itself while playing | The battery reached 45 °C. Let it cool down, use 72 Hz, take the charger off |

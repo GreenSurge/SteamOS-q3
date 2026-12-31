@@ -46,6 +46,7 @@ If the picture looks bent, measure your lenses: [LENS.md](LENS.md).
 
 - **To SteamOS:** open the SteamOS app, press Start SteamOS.
 - **To Quest OS:** restart the headset.
+- **Sleep:** lay it down. It sleeps after 5 minutes of lying still and wakes when you pick it up.
 - **The terminal:** hold both volume buttons for 2 seconds, the same hides it. With a keyboard: Ctrl+Alt+T.
 
 ## Getting rid of it

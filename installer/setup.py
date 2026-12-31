@@ -194,16 +194,25 @@ def looked(headset, size=None):
     return {line.split()[0]: line.split()[1:] for line in facts.splitlines() if line.strip()}
 
 
+def new_files(patch):
+    """The files a patch makes: left over from an older one they would stop it."""
+    lines = patch.splitlines()
+    return [line.split(" b/", 1)[1] for line, after in zip(lines, lines[1:]) if line.startswith("diff --git a/") and after.startswith("new file mode")]
+
+
 def base():
     """The project this builds on, at the commit it was tested with, with our changes."""
-    folder = WORK / "base"
-    if not (folder / ".ready").is_file():
+    folder, ready, patch = WORK / "base", WORK / "base" / ".ready", (REPO / "patches" / "base.patch").read_bytes().replace(b"\r\n", b"\n")
+    wanted = f"{BASE_COMMIT} {hashlib.sha256(patch).hexdigest()}"   # with the patch: an older version of this installer may have left its own here
+    if not ready.is_file() or ready.read_text().strip() != wanted:
         git = lambda *words: subprocess.run(["git", "-C", str(folder), "-c", "core.autocrlf=false", *words], check=True)
         if not (folder / ".git").is_dir():
             subprocess.run(["git", "clone", "-q", "-c", "core.autocrlf=false", BASE_URL, str(folder)], check=True)
         git("checkout", "-q", "-f", BASE_COMMIT)
+        for name in new_files(patch.decode("utf-8", "replace")):
+            (folder / name).unlink(missing_ok=True)
         git("apply", "--whitespace=nowarn", str(REPO / "patches" / "base.patch"))
-        (folder / ".ready").write_text(BASE_COMMIT)
+        ready.write_text(wanted)
     return folder
 
 

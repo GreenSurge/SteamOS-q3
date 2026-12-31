@@ -39,7 +39,7 @@ Please give both a star. The installer downloads the second one and adds the cha
 | Speakers | Work, limited on purpose: Meta's speaker protection does not run |
 | Built-in microphones | Work, and are on only while a program listens. No echo cancellation yet: others may hear your game through your speakers. Off for good: `touch /var/lib/quest3/nomic` as root |
 | Bluetooth | The radio finds devices, pairing not tested |
-| Sleep | Off: after waking up the left screen stays black |
+| Sleep | Works, both screens come back. After 5 minutes of lying still it sleeps by itself, except during downloads, and it wakes when picked up. Asleep, the screens stay powered but dark, so it uses a bit more battery. Other time: number of seconds in `/var/lib/q3s/stillsleep`, 0 is never |
 | The installer | Ran from start to finish twice on that headset, up to the Wi-Fi chooser. **No full install on a second headset yet** |
 
 ## Install

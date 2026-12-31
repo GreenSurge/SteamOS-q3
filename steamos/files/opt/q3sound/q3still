@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Sleep when the headset lies still, wake when it is picked up. It has no sensor for being worn, but tracking always runs.
+/var/lib/q3s/stillsleep: after how many seconds of lying still (at least 30). Without that file, or without sleepstandby, never."""
+import math, os, struct, subprocess, time
+
+VAR, STATE, POSE, KEYS = "/var/lib/q3s", "/run/q3ssleep/state", "/dev/shm/q2pose", "/dev/shm/q2ctl"
+STILL, NUDGE, PICKED_UP = .5, 3, 15   # degrees
+DOWNLOAD = 200000   # bytes a second
+
+
+def turn(a, b):
+    return math.degrees(2 * math.acos(min(1, abs(sum(x * y for x, y in zip(a, b))))))
+
+
+class Off:
+    """step() every half second; true when nothing moved for `after` seconds. A head is never this still. Stopped tracking does
+    not count as still, nor does a pressed button or a running download."""
+    def __init__(self):
+        self.first, self.since, self.count, self.net = None, 0, 0, None
+
+    def step(self, now, after, rotation, count, buttons, received):
+        tracking, self.count, busy = count != self.count, count, False
+        if self.net is None or now - self.net[0] >= 10:
+            busy = self.net is not None and (received - self.net[1]) / (now - self.net[0]) > DOWNLOAD
+            self.net = now, received
+        if self.first is None or turn(self.first, rotation) > STILL or buttons or busy or not tracking:
+            self.first, self.since = rotation, now
+        return now - self.since >= after
+
+
+class Wake:
+    """step() every half second while asleep; true when it was picked up. It has to lie still for 5 s first."""
+    def __init__(self):
+        self.last, self.still = [], 0
+
+    def step(self, rotation):
+        self.last = (self.last + [rotation])[-5:]
+        most = max(turn(q, rotation) for q in self.last)
+        if most < NUDGE:
+            self.still += 1
+        elif self.still < 10:
+            self.still = 0
+        return self.still >= 10 and most > PICKED_UP
+
+
+def shared(name, size):
+    """A piece of the port's shared files; an odd or changed number at its start: it was being written."""
+    with open(name, "rb") as f:
+        for _ in range(1000):
+            d = os.pread(f.fileno(), size, 0)
+            if len(d) == size and not d[0] & 1 and os.pread(f.fileno(), 4, 0) == d[:4]:
+                return d
+    raise OSError(name)
+
+
+def number(name, otherwise=0):
+    try:
+        with open(name) as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return otherwise
+
+
+def asleep():
+    try:
+        with open(STATE) as f:
+            return f.read().strip() == "standby"
+    except OSError:
+        return False
+
+
+def main():
+    off, wake, was = Off(), Wake(), False
+    while True:
+        time.sleep(.5)
+        try:
+            pose, keys = shared(POSE, 104), shared(KEYS, 264)
+        except OSError:   # not there yet
+            continue
+        now = asleep()
+        if now != was:
+            off, wake, was = Off(), Wake(), now
+        rotation, count = struct.unpack_from("<4d", pose, 8), struct.unpack_from("<I", pose, 100)[0] if pose[96:100] == b"META" else 0
+        if now:
+            if wake.step(rotation):
+                print("picked up: waking", flush=True)
+                subprocess.run(["q3ssleep", "wake"])
+            continue
+        after = number(VAR + "/stillsleep")
+        if not after or not os.path.exists(VAR + "/sleepstandby"):
+            continue
+        buttons = any(int(struct.unpack_from("<d", keys, 8 + 128 * hand + 96)[0]) for hand in (0, 1))
+        if off.step(time.monotonic(), max(30, after), rotation, count, buttons, number("/sys/class/net/wlan0/statistics/rx_bytes")):
+            print("lying still: sleeping", flush=True)
+            off = Off()
+            subprocess.run(["systemctl", "suspend"])
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

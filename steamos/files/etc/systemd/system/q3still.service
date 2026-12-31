@@ -1,0 +1,8 @@
+[Unit]
+Description=Quest 3: sleeps when it lies still, wakes when picked up
+After=q3s-desktop.service
+
+[Service]
+ExecStart=/opt/q3sound/q3still
+Restart=on-failure
+RestartSec=10

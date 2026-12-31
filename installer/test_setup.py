@@ -36,6 +36,14 @@ class Setup(unittest.TestCase):
         self.assertTrue(setup.judge(GOOD.replace("there no", "there yes"), 100 * 10**9))
         self.assertTrue(setup.judge(""))
 
+    def test_new_files(self):
+        patch = (pathlib.Path(setup.__file__).parent.parent / "patches" / "base.patch").read_text(encoding="utf-8", errors="replace")
+        found = setup.new_files(patch)
+        self.assertEqual(len(found), len(re.findall("^new file mode", patch, re.M)))
+        self.assertIn("quest3/usb-root", found)
+        self.assertNotIn("image/src/init/init", found)
+        self.assertFalse([name for name in found if name.startswith("/") or ".." in name])
+
     def test_never_flashes(self):
         text = pathlib.Path(setup.__file__).read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'headset\.fastboot, "-s", \w+(?:\[0\])?, "(\w+)"', text)), {"getvar", "boot"})
