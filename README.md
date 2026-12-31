@@ -37,7 +37,7 @@ Please give both a star. The installer downloads the second one and adds the cha
 | Gorilla Tag (the Android version) | Works |
 | Windows VR games through Proton | Clamb runs at about 36 fps |
 | Speakers | Work, limited on purpose: Meta's speaker protection does not run |
-| Built-in microphones | **Do not work yet.** The [base project](https://github.com/jrvr-cs/quest3-steamos) has them working in its newest version, that is not built in here yet |
+| Built-in microphones | Work, and are on only while a program listens. No echo cancellation yet: others may hear your game through your speakers. Off for good: `touch /var/lib/quest3/nomic` as root |
 | Bluetooth | The radio finds devices, pairing not tested |
 | Sleep | Off: after waking up the left screen stays black |
 | The installer | Ran from start to finish twice on that headset, up to the Wi-Fi chooser. **No full install on a second headset yet** |

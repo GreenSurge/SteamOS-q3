@@ -17,6 +17,16 @@ in_android /vendor/bin/audioadsprpcd audiopd &
 i=0; until grep -q '^ *0 ' /proc/asound/cards; do i=$((i+1)); [ $i -gt 25 ] && { say "no sound card"; exit 1; }; sleep 1; done
 mix() { ( in_android /system/bin/tinymix "$@" ) > /dev/null; }
 for s in Left Right; do mix "${s}Spk DAI Sel Mux" $s; mix "${s}Spk Speaker Volume" 3; mix "${s}Spk Digital Volume" 127; done
+# the built-in microphones: Quest OS's own switches (mixer_paths: three-mic)
+for n in 0 1 2; do mix "TX_AIF1_CAP Mixer DEC$n" 1; mix "TX DEC$n MUX" MSM_DMIC; done; mix "TX DMIC MUX0" DMIC0; mix "TX DMIC MUX1" DMIC2; mix "TX DMIC MUX2" DMIC3
+rm -f /dev/shm/q3smic /dev/shm/q3smic.bad; M=/run/q3s-mic; [ -p $M ] || mkfifo -m 666 $M
+mic() {   # on only while a program listens. Off for good: touch /var/lib/quest3/nomic
+  desk() { setpriv --reuid=1000 --regid=1000 --init-groups env XDG_RUNTIME_DIR=/run/user/1000 "$@" 2>/dev/null; }
+  while sleep 1; do
+    if [ ! -e /var/lib/quest3/nomic ] && desk pactl list short sources | grep -q 'q3s_microphone.*RUNNING'; then [ -e /dev/shm/q3smic ] || touch /dev/shm/q3smic; else rm -f /dev/shm/q3smic; fi
+  done
+}
+mic &
 /usr/bin/loud $(cat /var/lib/quest3/loud 2>/dev/null || echo 0.3 0.1) >/dev/null
 P=/run/q3s-sound; [ -p $P ] || mkfifo -m 666 $P; say "ready: $(grep -m1 '^ *0' /proc/asound/cards)"
-while :; do ( chrt -f -p 20 $BASHPID; in_android /vendor/bin/q3stone - 0.1 ) < $P 2>&1 | grep --line-buffered -E "refused|: -" | while read -r l; do say "$l"; done; sleep 0.2; done
+while :; do ( chrt -f -p 20 $BASHPID; in_android /vendor/bin/q3stone - 0.1 ) < $P 3<> $M 2>&1 | grep --line-buffered -E "refused|: -|microphone" | while read -r l; do say "$l"; done; sleep 0.2; done
