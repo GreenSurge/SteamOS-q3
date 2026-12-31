@@ -4,6 +4,7 @@
 say() { echo "quest3-vrstart: $*" > /dev/kmsg; }
 for ((i = 0; i < 300; i++)); do pgrep steamwebhelper > /dev/null && [ -d /run/user/1000 ] && break; sleep 1; done
 [ $i -lt 300 ] || { say "Steam did not start, staying on the desktop"; exit 0; }
+[ -e /home/steamos/.local/share/Steam/config/loginusers.vdf ] || { say "nobody is signed in to Steam yet, staying on the desktop"; exit 0; }
 sleep 8
 [ "$(cat /tmp/q3svr/state 2>/dev/null)" != running ] || exit 0
 say "starting SteamVR"; /usr/bin/vr > /dev/null 2>&1

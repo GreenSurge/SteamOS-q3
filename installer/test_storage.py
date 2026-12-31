@@ -1,5 +1,5 @@
 """python3 -m unittest test_storage (Linux: needs gcc, and MODULE=ufs_qcom.ko for the driver's own test)"""
-import ctypes, os, pathlib, random, re, struct, subprocess, tempfile, unittest
+import ctypes, io, os, pathlib, random, re, struct, subprocess, tempfile, unittest
 import storage as S
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -61,6 +61,14 @@ class Storage(unittest.TestCase):
             for a, n in ((low, 1), (high, 1), (low, high - low + 1), (low - 1, 1), (low - 1, 2), (high, 2), (high + 1, 1), (0, 1), (low, 0), (2**64 - 1, 2)):
                 inside = bool(count) and n > 0 and low <= a and a + n - 1 <= high
                 self.assertEqual(bool(lib.ask(4, a, n, 1)), inside, (a, n)); self.assertFalse(lib.ask(4, a, n, 0)); self.assertFalse(lib.ask(3, a, n, 1)); self.assertFalse(lib.ask(1, a, n, 1))
+
+    def test_portions(self):
+        file = lambda *parts: io.BytesIO(b"".join(parts)); one, zero = S.END.pack(0, 4096) + b"a" * 4096, S.END.pack(8192, 8192 | S.ZEROS); two = S.END.pack(20480, 4096) + b"b" * 4096
+        self.assertEqual(list(S.portions(file(one, zero, two, S.END.pack(16384, 0)), 5000)), [(one + zero + S.END.pack(12288, 0), 12288), (two + S.END.pack(4096, 0), 4096)])
+        self.assertEqual(len(list(S.portions(file(one, zero, two, S.END.pack(16384, 0))))), 1); self.assertEqual(list(S.portions(file(S.END.pack(0, 0)))), [])
+        for broken in ((one, two), (one, S.END.pack(8192, 0)), (one[:-1],), ()):
+            with self.assertRaises(ValueError):
+                list(S.portions(file(*broken)))
 
     def stock(self):
         body = b"ANDROID!" + os.urandom(9992); sign = b"AVB0" + os.urandom(700)

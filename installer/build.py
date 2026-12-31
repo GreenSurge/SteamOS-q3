@@ -12,7 +12,7 @@ SOUND = """q6_pdr_dlkm q6_notifier_dlkm snd_event_dlkm gpr_dlkm spf_core_dlkm ad
 mbhc_dlkm wcd_core_dlkm wcd9xxx_dlkm swr_dlkm swr_ctrl_dlkm lpass_cdc_dlkm lpass_cdc_va_macro_dlkm lpass_cdc_rx_macro_dlkm lpass_cdc_tx_macro_dlkm lpass_cdc_wsa_macro_dlkm
 lpass_cdc_wsa2_macro_dlkm swr_dmic_dlkm wcd937x_slave_dlkm wcd937x_dlkm wcd938x_slave_dlkm wcd938x_dlkm wsa883x_dlkm snd-soc-max98388 snd-soc-ak4333 bt_fm_slim audio_pkt_dlkm
 machine_dlkm""".split()
-SERVICES = "q3sound q3cool q3bt q3vrstart q3-loading q3-background".split()
+SERVICES = "q3sound q3cool q3bt q3vrstart q3-loading q3-background q3-first".split()
 # defaults435 without sleepstandby: sleep stays off, after waking up the left screen is black
 SETTINGS = {"var/lib/q3s/vrhz": "72\n", "var/lib/q3s/photonms": "32\n", "var/lib/q3s/defaults435": "", "var/lib/quest3/loud": "1.0 0.2\n"}
 EDITS = (   # (file, before, after): the dual boot's changes to the base's start script

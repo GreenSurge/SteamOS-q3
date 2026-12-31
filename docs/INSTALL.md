@@ -7,7 +7,7 @@ Read [DISCLAIMER.md](../DISCLAIMER.md) first. Plan about an hour, most of it wai
 - A **Quest 3** (not 3S) with an **unlocked bootloader** and **Magisk**, running from slot A.
 - Quest OS build **53145330037100520** or **53145330044500520**. Other builds are refused: the tracking helper only fits these.
 - **112 GB free** on the headset. With `--size 60` it is 72 GB, 40 is the least.
-- A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer** with `pip install zstandard`.
+- A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer** with `pip install zstandard pillow`.
 - On Windows also **WSL** with Ubuntu (`wsl --install -d Ubuntu`). It needs about 18 GB of its own while SteamOS's disk is made. Set Ubuntu as the default (`wsl --set-default Ubuntu`).
 - USB debugging switched on in the headset, and "Shell" allowed in Magisk.
 
@@ -31,7 +31,14 @@ It stops at the first thing that is not as it should be, and says why. Do not wo
 
 ## The first start
 
-The ring turns for about a minute. Then connect to Wi-Fi and sign in to Steam. SteamOS goes straight into SteamVR from the next start on.
+Keep the cable in. `setup.py try` opens a window on your PC that shows SteamOS's desktop: type and click there, the headset has no keyboard of its own.
+
+1. The ring turns for about a minute.
+2. SteamOS lists the Wi-Fi networks. Type the number of yours, then its password (nothing shows while you type).
+3. Steam starts by itself. The first time takes some minutes. Then sign in.
+4. Restart the headset: Quest OS comes back.
+
+SteamOS goes straight into SteamVR from the next start on.
 
 If the picture looks bent, measure your lenses: [LENS.md](LENS.md).
 

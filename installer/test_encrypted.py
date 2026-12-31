@@ -65,7 +65,9 @@ class Encrypted(unittest.TestCase):
         do("chattr", "+i", self.image); self.addCleanup(lambda: self.mounted and do("chattr", "-i", self.image))
         said = self.setup_("mark"); self.assertEqual(said.returncode, 0, said.stderr)
         self.assertEqual(self.run_("q3disk", "check", self.map, self.raw).returncode, 0)
-        said = self.setup_("write", input=out.getvalue()); self.assertEqual(said.returncode, 0, said.stderr); self.assertTrue(said.stdout.startswith(b"OK "))
+        portions = list(S.portions(io.BytesIO(out.getvalue()), 7 * MIB)); self.assertGreater(len(portions), 4)
+        for portion, count in portions:
+            said = self.setup_("write", input=portion); self.assertEqual((said.returncode, said.stdout), (0, b"OK %d bytes\n" % count), said.stderr)
         (self.at / "list").write_text("".join(f"{a} {b}\n" for a, b in ranges))
         back = self.setup_("read", self.at / "list"); self.assertEqual(hashlib.sha256(back.stdout).hexdigest(), want)
         # the bare storage as SteamOS sees it

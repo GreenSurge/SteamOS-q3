@@ -98,8 +98,13 @@ class Headset:
 
     def root(self, line, seconds=60, data=None):
         words = [self.adb, "-s", self.serial, "exec-in" if data else "shell", "su -c " + shlex.quote(line)]
-        done = subprocess.run(words, stdin=data or subprocess.DEVNULL, capture_output=True, timeout=seconds)
-        return (done.stdout + done.stderr).decode("utf-8", "replace").replace("\r", "")
+        given = {"input": data} if isinstance(data, bytes) else {"stdin": data or subprocess.DEVNULL}
+        done = subprocess.run(words, **given, capture_output=True, timeout=seconds)
+        return self.hide((done.stdout + done.stderr).decode("utf-8", "replace").replace("\r", ""))
+
+    def hide(self, text):
+        """Messages end up in bug reports: without the headset's serial number."""
+        return text.replace(self.serial, "(serial)")
 
     def pull(self, source, target):
         with open(target, "wb") as file:
@@ -123,13 +128,37 @@ class Headset:
                 time.sleep(1)
         stop(f"{source.name} did not arrive whole.")
 
+    def write(self, stream):
+        """SteamOS's disk in small portions, each confirmed by the headset. adb takes in everything at once and runs out of memory with the whole.
+        A portion can be sent again: it only ever writes the same bytes to the same places."""
+        whole, sent = stream.stat().st_size, 0
+        with open(stream, "rb") as file:
+            for portion, count in storage.portions(file):
+                said = ""
+                for _ in range(4):
+                    self.root(f"rm -f {H}/written.txt")
+                    self.root(f"{H}/q3setup write {H}/disk.map {H}/disk.img {U} > {H}/written.new 2>&1; mv {H}/written.new {H}/written.txt", 600, portion)
+                    for _ in range(60):   # adb can return before the headset is done
+                        said = self.root(f"cat {H}/written.txt 2>/dev/null").strip()
+                        if said:
+                            break
+                        time.sleep(0.5)
+                    if said == f"OK {count} bytes":
+                        break
+                    time.sleep(3)
+                else:
+                    stop(f"SteamOS did not arrive: {said or 'no answer'}. Run remove, then install again.")
+                sent += len(portion)
+                print(f"\r  {min(100, 100 * sent // whole)} %", end="", flush=True)
+        print()
+
     def step(self, name, *words, seconds=60):
         """One step of questos/headset.sh. Returns its answer, stops at everything but OK."""
         script = build.plain(REPO / "questos" / "headset.sh").decode()
         done = subprocess.run([self.adb, "-s", self.serial, "shell", "su -c " + shlex.quote(" ".join(["sh -s", name, *map(str, words)]))], input=script.encode(), capture_output=True, timeout=seconds)
-        said = done.stdout.decode("utf-8", "replace").replace("\r", "")
+        said = self.hide(done.stdout.decode("utf-8", "replace").replace("\r", ""))
         if not re.search(r"^OK", said, re.M):
-            stop(f"{said.strip() or done.stderr.decode('utf-8', 'replace').strip() or 'no answer'}")
+            stop(f"{said.strip() or self.hide(done.stderr.decode('utf-8', 'replace').strip()) or 'no answer'}")
         return said
 
 
@@ -260,15 +289,7 @@ def install(options):
     (WORK / "disk.map").write_text("".join(f"{start} {length}\n" for start, length in found), newline="\n")
     # 4. SteamOS goes in, and is read back
     print("Sending SteamOS, this takes some minutes ...")
-    with open(WORK / "disk.stream", "rb") as file:
-        headset.root(f"{H}/q3setup write {H}/disk.map {H}/disk.img {U} > {H}/written.txt 2>&1", 3600, file)
-    for _ in range(300):
-        said = headset.root(f"cat {H}/written.txt").strip()
-        if said:
-            break
-        time.sleep(2)
-    if not said.startswith("OK "):
-        stop(f"SteamOS did not arrive: {said or 'no answer'}. Run remove, then install again.")
+    headset.write(WORK / "disk.stream")
     print("Comparing it ...")
     headset.send(pathlib.Path(f"{WORK / 'disk.stream'}.ranges"), f"{H}/disk.ranges")
     want = pathlib.Path(f"{WORK / 'disk.stream'}.sha256").read_text().split()[0]
@@ -311,6 +332,14 @@ def memory_start(headset, image):
         stop("the bootloader did not start it. Nothing was written.")
 
 
+def desktop():
+    """SteamOS's desktop in a window on this PC, over the cable: for typing the Wi-Fi password and Steam's sign-in."""
+    if subprocess.run([sys.executable, "-c", "import PIL.ImageTk, tkinter"], capture_output=True).returncode:
+        print("No window with SteamOS's desktop on this PC: it needs Pillow and tkinter (python -m pip install pillow).")
+        return None
+    return subprocess.Popen([sys.executable, str(base() / "quest3" / "window.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def try_out(_):
     headset = Headset().one()
     same(headset)
@@ -324,8 +353,15 @@ def try_out(_):
     ask("start")
     subprocess.run([headset.adb, "-s", headset.serial, "reboot", "bootloader"], check=True)
     memory_start(headset, WORK / "start.img")
-    print("\nPut the headset on. The ring turns for about a minute, then sign in to Wi-Fi and Steam.\nDid SteamOS start, and does Quest OS come back when you restart the headset?")
-    ask("both worked")
+    window = desktop()
+    print("\nThe ring turns for about a minute. Then SteamOS asks for your Wi-Fi, and after some minutes Steam asks you to sign in.\n"
+          "Keep the cable in: a window on this PC shows SteamOS's desktop, type and click there.\n"
+          "After signing in, restart the headset. Did SteamOS start, and did Quest OS come back?")
+    try:
+        ask("both worked")
+    finally:
+        if window:
+            window.terminate()
     state(tried=True)
     print("Next: enable")
 

@@ -98,3 +98,32 @@ def stream(file, size, out):
             ranges.append([at, len(part)])
     out.write(END.pack(total, 0))
     return ranges, found.hexdigest()
+
+
+def portions(file, limit=64 << 20):
+    """The stream in portions of about limit bytes, each a whole stream of its own: (bytes, what "q3setup write" has to count)."""
+    held, count, total = [], 0, 0
+
+    def out():
+        return b"".join(held) + END.pack(count, 0), count
+    while True:
+        head = file.read(END.size)
+        if len(head) != END.size:
+            raise ValueError("the stream ended too early")
+        at, length = END.unpack(head)
+        if not length:
+            if at != total:
+                raise ValueError("bytes are missing in the stream")
+            if held:
+                yield out()
+            return
+        size = length & ~ZEROS
+        body = b"" if length & ZEROS else file.read(size)
+        if not length & ZEROS and len(body) != size:
+            raise ValueError("the stream ended too early")
+        if held and sum(map(len, held)) + len(body) > limit:
+            yield out()
+            held, count = [], 0
+        held += [head, body]
+        count += size
+        total += size

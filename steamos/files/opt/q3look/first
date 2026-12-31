@@ -1,0 +1,21 @@
+#!/bin/bash
+# A new SteamOS knows no Wi-Fi yet, and the terminal is hidden: this opens the chooser by itself. q3-first.service, only while no network is saved.
+if [ "$1" != inside ]; then
+  for ((i = 0; i < 240; i++)); do [ -S /tmp/.X11-unix/X0 ] && [ -e /sys/class/net/wlan0 ] && pgrep -x openbox > /dev/null && break; sleep 0.5; done
+  export DISPLAY=:0 HOME=/root LANG=C.UTF-8
+  exec xterm -name q3terminal -fa Monospace -fs 18 -geometry 78x34+326+420 -bg '#0a0f18' -fg '#dfe7f2' -bw 0 -e bash "$0" inside
+fi
+online() { nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connected'; }
+echo "Welcome to SteamOS."
+echo
+echo "It needs Wi-Fi first. Type in the SteamOS window on your PC."
+until online; do
+  echo
+  /usr/bin/wifi
+  online && break
+  echo; read -rp "Press Enter to try again. "
+done
+echo; echo "Steam starts now. The first time takes some minutes, then you can sign in."
+echo "This window closes by itself."
+for ((i = 0; i < 600; i++)); do pgrep steamwebhelper > /dev/null && break; sleep 1; done
+sleep 5

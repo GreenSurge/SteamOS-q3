@@ -1,0 +1,9 @@
+[Unit]
+Description=Quest 3: Wi-Fi chooser on a new SteamOS
+After=NetworkManager.service
+ConditionDirectoryNotEmpty=!/etc/NetworkManager/system-connections
+[Service]
+ExecStart=/bin/bash /opt/q3look/first
+TimeoutStopSec=3
+[Install]
+WantedBy=multi-user.target
