@@ -1,0 +1,5 @@
+echo dm-0 > /run/q3s/disk
+mkdir -p $NR/etc/udev/rules.d
+echo 'SUBSYSTEM=="block", KERNEL=="sd*", ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0"' > $NR/etc/udev/rules.d/01-q3own.rules
+log "own storage: $(df -h $NR | tail -n 1)"
+log "disk: $(chroot $NR /usr/bin/btrfs filesystem resize max / 2>&1 | tr '\n' ' ')$(df -h $NR | tail -n 1)"

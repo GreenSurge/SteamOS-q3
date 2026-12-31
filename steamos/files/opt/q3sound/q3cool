@@ -1,0 +1,13 @@
+#!/bin/bash
+# Quest 3: the system runs the fan by the processor's heat only, and the battery is what gets too hot. Fan by the battery; charging only while cool.
+for f in /sys/class/thermal/cooling_device*; do [ "$(cat $f/type)" = pwm-tach-fan0 ] && break; done
+max=$(cat $f/max_state); c=/sys/class/qcom-battery/restrict_chg; want=0; n=0
+while :; do
+  if [ $((n++ % 20)) = 0 ]; then
+    t=$(cat /sys/class/power_supply/bq27z561-0/temp)
+    if [ "$t" -ge 400 ]; then want=$max; elif [ "$t" -ge 370 ] && [ $want -lt 2 ]; then want=2; elif [ "$t" -lt 385 ] && [ $want -gt 2 ]; then want=2; elif [ "$t" -lt 355 ]; then want=0; fi
+    [ ! -e $c ] || { if [ "$t" -ge 405 ]; then echo 1 > $c; elif [ "$t" -le 385 ]; then echo 0 > $c; fi; }
+  fi
+  [ "$(cat $f/cur_state)" -ge $want ] || echo $want > $f/cur_state
+  sleep 0.5
+done

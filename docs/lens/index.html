@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>lens</title><body style="margin:0"><button id=b style="width:100vw;height:100vh;font-size:80px">start</button><script>
+let gl,ses,ref,mode=0,info={},frames=0,err='';
+const FS=`#version 300 es
+precision highp float; in vec2 n; out vec4 o; uniform vec4 P; uniform vec4 q; uniform int mode;
+vec3 rot(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+void main(){ vec3 d=rot(q,vec3((n.x+P.z)/P.x,(n.y+P.w)/P.y,-1.)); vec2 t=-d.xy/d.z; float v=0.;
+ if(mode==0)v=step(.5,fract(t.x/.1)); if(mode==1)v=1.-step(.5,fract(t.x/.1)); if(mode==2)v=step(.5,fract(t.y/.1)); if(mode==3)v=1.-step(.5,fract(t.y/.1));
+ if(mode==4)v=(t.x+2.)/4.; if(mode==5)v=(t.y+2.)/4.; if(mode==6)v=1.; if(mode==7){vec2 a=abs(fract(t/.1+.5)-.5); v=min(a.x,a.y)<.04?1.:0.; if(max(abs(t.x),abs(t.y))<.03)v=1.;}
+ o=vec4(vec3(v),1.);}`;
+async function go(){try{ const c=document.createElement('canvas'); gl=c.getContext('webgl2',{xrCompatible:true}); await gl.makeXRCompatible();
+ ses=await navigator.xr.requestSession('immersive-vr'); const L=new XRWebGLLayer(ses,gl,{antialias:false,framebufferScaleFactor:1.3}); try{L.fixedFoveation=0}catch(e){} ses.updateRenderState({baseLayer:L});
+ ref=await ses.requestReferenceSpace('viewer'); const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))err+=gl.getShaderInfoLog(x);return x};
+ const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,`#version 300 es
+ out vec2 n; void main(){n=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(n,0.,1.);}`));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(p);gl.useProgram(p);
+ const u=k=>gl.getUniformLocation(p,k); ses.addEventListener('end',()=>{info.ended=1});
+ const f=(t,fr)=>{ses.requestAnimationFrame(f);const vp=fr.getViewerPose(ref);if(!vp)return;frames++;gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);gl.disable(gl.DEPTH_TEST);
+  for(const v of vp.views){const w=L.getViewport(v),m=v.projectionMatrix,q=v.transform.orientation,o=v.transform.position;gl.viewport(w.x,w.y,w.width,w.height);gl.uniform4f(u('P'),m[0],m[5],m[8],m[9]);gl.uniform4f(u('q'),q.x,q.y,q.z,q.w);gl.uniform1i(u('mode'),mode);gl.drawArrays(gl.TRIANGLES,0,3);
+   info[v.eye]={P:[m[0],m[5],m[8],m[9]],q:[q.x,q.y,q.z,q.w],o:[o.x,o.y,o.z],vp:[w.x,w.y,w.width,w.height]};}};ses.requestAnimationFrame(f);}catch(e){err+=e}}
+b.onclick=go;</script>

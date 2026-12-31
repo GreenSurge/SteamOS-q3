@@ -1,0 +1,11 @@
+#!/bin/bash
+# Goes into SteamVR by itself after a start. Off: touch /var/lib/quest3/novrstart
+[ ! -e /var/lib/quest3/novrstart ] && [ ! -e /var/lib/quest3/nosteam ] || exit 0
+say() { echo "quest3-vrstart: $*" > /dev/kmsg; }
+for ((i = 0; i < 300; i++)); do pgrep steamwebhelper > /dev/null && [ -d /run/user/1000 ] && break; sleep 1; done
+[ $i -lt 300 ] || { say "Steam did not start, staying on the desktop"; exit 0; }
+sleep 8
+[ "$(cat /tmp/q3svr/state 2>/dev/null)" != running ] || exit 0
+say "starting SteamVR"; /usr/bin/vr > /dev/null 2>&1
+for ((i = 0; i < 90; i++)); do [ "$(cat /tmp/q3svr/state 2>/dev/null)" = running ] && { say "SteamVR is running"; exit 0; }; sleep 1; done
+say "SteamVR did not start, see: vr"

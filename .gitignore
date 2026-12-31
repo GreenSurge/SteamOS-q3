@@ -1,0 +1,12 @@
+work/
+__pycache__/
+*.pyc
+*.img
+*.stream
+*.jks
+*.apk
+*.tar
+*.tar.gz
+*.ko
+*.sha
+SteamOS-parts/

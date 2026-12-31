@@ -1,0 +1,6 @@
+[Unit]
+Description=Quest 3: the night sky around the menus, at the first start of SteamVR
+[Service]
+ExecStart=/opt/q3look/background_once
+[Install]
+WantedBy=multi-user.target

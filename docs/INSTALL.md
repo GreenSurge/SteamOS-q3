@@ -1,0 +1,50 @@
+# Installing
+
+Read [DISCLAIMER.md](../DISCLAIMER.md) first. Plan about an hour, most of it waiting.
+
+## You need
+
+- A **Quest 3** (not 3S) with an **unlocked bootloader** and **Magisk**, running from slot A.
+- Quest OS build **53145330037100520** or **53145330044500520**. Other builds are refused: the tracking helper only fits these.
+- **112 GB free** on the headset. With `--size 60` it is 72 GB, 40 is the least.
+- A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer** with `pip install zstandard`.
+- On Windows also **WSL** with Ubuntu (`wsl --install -d Ubuntu`). It needs about 18 GB of its own while SteamOS's disk is made. Set Ubuntu as the default (`wsl --set-default Ubuntu`).
+- USB debugging switched on in the headset, and "Shell" allowed in Magisk.
+
+Download this repository, then the parts of the same version from its [releases](../../../releases), and unpack them into `work/parts`.
+
+## Steps
+
+Run them one after the other in the folder of this repository, with the headset plugged in:
+
+| Command | What it does | Changes the headset? |
+| --- | --- | --- |
+| `python installer/setup.py check` | Looks if this headset is one it can work with | No |
+| `python installer/setup.py prepare` | Downloads SteamOS from Valve, copies files from your headset to the PC | No |
+| `python installer/setup.py install` | Saves Quest OS's startup, reserves the space, puts SteamOS into it, installs the app | Makes `/data/steamos` and the app |
+| `python installer/setup.py try` | Starts SteamOS once, only from memory | No |
+| `python installer/setup.py enable` | Lets the app switch by itself | From now on the app writes to `boot_a` |
+
+After `install`, **copy `work/backup` to a second place**, for example a USB stick. It is the way back.
+
+It stops at the first thing that is not as it should be, and says why. Do not work round such a stop: it is there because the next step could break something.
+
+## The first start
+
+The ring turns for about a minute. Then connect to Wi-Fi and sign in to Steam. SteamOS goes straight into SteamVR from the next start on.
+
+If the picture looks bent, measure your lenses: [LENS.md](LENS.md).
+
+## Every day
+
+- **To SteamOS:** open the SteamOS app, press Start SteamOS.
+- **To Quest OS:** restart the headset.
+- **The terminal:** hold both volume buttons for 2 seconds, the same hides it. With a keyboard: Ctrl+Alt+T.
+
+## Getting rid of it
+
+`python installer/setup.py remove` in Quest OS. SteamOS with all its games and saves is deleted, Quest OS stays as it is.
+
+## After a Quest OS update or a change in Magisk
+
+The app refuses to switch, because Quest OS's startup is another one now. Run `remove`, then install again. An update also puts Quest OS on slot B, and there this does not work.

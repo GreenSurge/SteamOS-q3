@@ -1,0 +1,20 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: The installer's rules, without a headset
+        run: cd installer && python3 -m unittest -v test_storage test_setup
+      - name: The scripts can be read
+        run: for file in questos/*.sh steamos/own-* installer/*.sh kernel/*.sh tools/*.sh; do bash -n "$file" || exit 1; done
+      - name: The programs of the headset side build
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross && bash tools/build.sh /tmp/parts
+      - name: The patch fits the project it is for
+        run: |
+          commit=$(sed -n 's/^BASE_URL, BASE_COMMIT = .*"\([0-9a-f]\{40\}\)"$/\1/p' installer/setup.py)
+          git clone -q --filter=blob:none https://github.com/jrvr-cs/quest3-steamos /tmp/base && cd /tmp/base && git checkout -q "$commit" && git apply --check "$GITHUB_WORKSPACE/patches/base.patch"

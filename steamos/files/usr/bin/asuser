@@ -1,0 +1,2 @@
+#!/bin/bash
+exec runuser -u steamos -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 "$@"

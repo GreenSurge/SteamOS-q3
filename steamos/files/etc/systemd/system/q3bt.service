@@ -1,0 +1,14 @@
+[Unit]
+Description=Quest 3: Bluetooth, once Wi-Fi has connected
+After=quest3-wifi.service
+StartLimitIntervalSec=300
+StartLimitBurst=4
+[Service]
+TimeoutStopSec=4
+ExecStartPre=/bin/bash -c 'for i in {1..40}; do nmcli -t -f DEVICE,STATE dev | grep -q ^wlan0:connected && exit 0; sleep 3; done; exit 0'
+ExecStart=/opt/q3sound/q3bt
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=multi-user.target

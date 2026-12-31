@@ -1,0 +1,5 @@
+#!/bin/bash
+# The night sky, once: SteamVR keeps it after that. Delete /var/lib/quest3/background to get it back.
+[ ! -e /var/lib/quest3/background ] || exit 0
+until [ "$(cat /tmp/q3svr/state 2>/dev/null)" = running ]; do sleep 3; done
+for try in 1 2 3 4 5; do sleep 10; /usr/bin/asuser python3 -B /opt/q3look/background_set.py && { touch /var/lib/quest3/background; exit 0; }; done

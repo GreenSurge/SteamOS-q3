@@ -1,0 +1,39 @@
+# The headset does not start any more
+
+Try these in order. **Do not flash anything, and do not use "Switch Boot Slot" in the bootloader.**
+
+1. **Hold power for 10 seconds**, let go, and press it again. Wait two minutes. If SteamOS was on, this alone brings Quest OS back.
+2. **Get Quest OS back from the PC:**
+   1. Run `python installer/setup.py rescue`.
+   2. Hold **power and volume down** until a text menu appears, then plug the headset into the PC.
+   3. The PC starts Quest OS from your backup, only from memory. When it is up, the same command puts Quest OS's startup back.
+   4. Wait for "OK Quest OS's startup is back", only then restart.
+3. **Quest OS came up but there is no root:** leave the headset on, open Magisk, allow "Shell", and run `python installer/setup.py rescue` again from step 2.
+
+You need `work/backup/boot_a.img` from your installation. Someone else's will not do.
+
+## Messages in the app
+
+| Message | What to do |
+| --- | --- |
+| The app has no root | Allow SteamOS in Magisk |
+| Quest OS is not marked as started well yet | Wait a minute, press "Check again" |
+| Quest OS's startup has changed | There was an update, or Magisk changed. Install again |
+| SteamOS's space has moved, or is damaged | Run `remove`, then install again |
+| Too warm, or battery too low | Wait, or charge |
+| DO NOT RESTART | Keep the headset on, plug it in, and run `sh /data/steamos/switch.sh back` as root over adb |
+
+## Messages while SteamOS starts
+
+| Message | What it means |
+| --- | --- |
+| SteamOS's space is gone or changed | Nothing was written. Quest OS starts by itself. Install again |
+| Quest OS's startup could not be put back | SteamOS starts anyway. **Do not restart.** Plug in the PC first, then follow step 2 |
+
+## Other problems
+
+| | |
+| --- | --- |
+| The ring stays for minutes | It gives up after 150 seconds and shows the desktop. The reason is in `/var/log/q3s/loading.txt` |
+| The left screen is black after sleep | Restart. Leave automatic sleep off |
+| It restarts by itself while playing | The battery reached 45 °C. Let it cool down, use 72 Hz, take the charger off |

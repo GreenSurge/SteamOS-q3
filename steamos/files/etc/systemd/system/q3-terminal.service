@@ -1,0 +1,7 @@
+[Unit]
+Description=Quest 3: the terminal, while it is asked for
+[Service]
+ExecStart=/opt/q3look/terminal run
+ExecStopPost=/bin/rm -f /run/q3terminal
+KillMode=control-group
+TimeoutStopSec=3

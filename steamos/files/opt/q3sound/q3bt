@@ -1,0 +1,14 @@
+#!/bin/bash
+# /opt/q3sound/q3bt (Quest 3): turns on Bluetooth, once Wi-Fi has connected (they are one chip). Ends when the chip stops answering.
+say() { echo "quest3-bt: $*" > /dev/kmsg; echo "$*"; }
+F=/opt/q3s/firmware/qca; mkdir -p $F; M=/var/lib/quest3/wlan_mac.bin
+[ -e $F/htbtfw21.tlv ] || cp $F/hpbtfw21.tlv $F/htbtfw21.tlv
+m=$(sed -n 's/.*=00037f//p' $M 2>/dev/null)
+[ ${#m} = 6 ] || { m=$(cat /var/lib/quest3/btaddress 2>/dev/null); [ ${#m} = 6 ] || { m=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n'); echo $m > /var/lib/quest3/btaddress; }; }
+[ "$(od -An -tx1 -j80 -N4 $F/hpnv21.bin)" = " 02 00 06 00" ] || { say "the settings file looks different, not started"; exit 0; }
+cp --remove-destination $F/hpnv21.bin $F/htnv21.bin   # its address is the same in every headset: give it its own
+printf "\\x$(printf %02x $((0x${m:4:2} ^ 1)))\\x${m:2:2}\\x${m:0:2}\\x7f\\x03\\x00" | dd of=$F/htnv21.bin bs=1 seek=92 conv=notrunc 2>/dev/null
+for r in /sys/class/rfkill/*; do [ "$(cat $r/name)" != bt_power ] || echo 0 > $r/soft; done; sleep 1
+T=$(command -v q3sbtattach || command -v q2btattach) || { say "no attach program"; exit 0; }
+( dmesg -W | grep -m1 -q 'Bluetooth: hci.* tx timeout'; say "the chip does not answer, starting it again"; pkill -KILL -x ${T##*/} ) & W=$!
+say "starting"; $T /dev/ttyHS0 8; r=$?; kill $W 2>/dev/null; exit $r

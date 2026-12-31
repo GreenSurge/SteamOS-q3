@@ -1,0 +1,62 @@
+# SteamOS inside Quest OS's storage: /data/steamos/disk.img, reached by its blocks (disk.map). Sourced by init.
+own_disk() {
+  for name in crypto-qti-hwkm crypto-qti-common ufshcd-crypto-qti phy-qcom-ufs phy-qcom-ufs-qmp-v4-anarok; do
+    [ -d /sys/module/$(echo $name | tr - _) ] || insmod /lib/modules/own/$name.ko 2>/dev/null
+  done
+  insmod /lib/modules/own/ufs_qcom.ko q3_boot=1 || return 1     # it can only write inside disk.map, and boot_a until q3_boot is 0
+  for second in $(seq 60); do [ -e /sys/class/block/sda11/size ] && [ -b /dev/sda11 ] && break; sleep 0.25; done
+  grep -qx PARTNAME=userdata /sys/class/block/sda11/uevent || { say "sda11 is not userdata"; return 1; }
+  [ "$(cat /sys/class/block/sda11/start) $(cat /sys/class/block/sda11/size)" = "$(cat /etc/q3disk.place)" ] || { say "userdata is not where it was"; return 1; }
+  sleep 1
+  for path in /sys/class/block/sd*; do name=${path##*/}; case $name in sda|sda11|sde|sde9) ;; *) blockdev --setro /dev/$name;; esac; done 2>/dev/null
+  echo 0 > /sys/block/sda/queue/discard_max_bytes
+  mkdir -p /dev/mapper; [ -e /dev/mapper/control ] || mknod /dev/mapper/control c 10 236
+  /bin/q3disk up /etc/q3disk.map /dev/sda11 > /tmp/q3disk.txt 2>&1; code=$?
+  say "disk: $(cat /tmp/q3disk.txt | tr '\n' ' ')"
+  [ $code = 0 ] || return 1
+  for second in $(seq 20); do [ -b /dev/dm-0 ] && break; sleep 0.2; done
+  [ -b /dev/dm-0 ] || mknod /dev/dm-0 b $(tr : ' ' < /sys/block/dm-0/dev)
+}
+# The app in Quest OS puts this image into boot_a. Quest OS's own one goes back in at once: every restart then ends in Quest OS.
+put_back() {
+  gate=/sys/module/ufs_qcom/parameters/q3_boot
+  code=1
+  if grep -qx PARTNAME=boot_a /sys/class/block/sde9/uevent && [ "$(cat /sys/class/block/sde9/start) $(cat /sys/class/block/sde9/size)" = "171056 196608" ]; then
+    good=$(cat /etc/q3boot.sha)
+    sum() { sha256sum < $1 | cut -c1-64; }
+    if [ "$(sum /dev/sde9)" = "$good" ]; then
+      say "startup: Quest OS's is in place"; code=0
+    elif dd if=/dev/sde9 bs=4096 count=1 2>/dev/null | grep -q q3s_rootdev=dm-0; then
+      mkdir -p /tmp/os
+      if mount -t btrfs -o ro /dev/dm-0 /tmp/os; then
+        file=/tmp/os/var/lib/quest3/questos-boot.img
+        if [ "$(sum $file)" = "$good" ]; then
+          for try in 1 2 3; do
+            dd if=$file of=/dev/sde9 bs=1M conv=fsync 2>/dev/null
+            sync; echo 3 > /proc/sys/vm/drop_caches; blockdev --flushbufs /dev/sde9
+            [ "$(sum /dev/sde9)" = "$good" ] && { say "startup: Quest OS's is back (try $try)"; code=0; break; }
+          done
+        else say "startup: the copy of Quest OS's is damaged or missing"; fi
+        umount /tmp/os
+      fi
+    else say "startup: neither ours nor the known one, left alone"; code=0; fi
+  fi
+  echo 0 > $gate
+  blockdev --setro /dev/sde9; blockdev --setro /dev/sde
+  return $code
+}
+steamos() {
+  tell "Getting ready" ""
+  own_disk || { tell "SteamOS's space is gone or changed" "nothing was written, Quest OS starts by itself"; return 1; }
+  put_back || { say "startup: NOT put back"; tell "Quest OS's startup could not be put back" "SteamOS starts anyway, connect the PC later"; sleep 5; }
+  kill $timer
+  echo 1 > /proc/sys/kernel/panic_on_oops
+  tell "Starting up" "this takes about a minute"
+  mkdir -p /run/udev/rules.d
+  echo 'SUBSYSTEM=="block", KERNEL=="sd*", ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0"' > /run/udev/rules.d/01-q3own.rules
+  for file in /lib/modules/*.ko; do grep -qx "${file##*/}" /lib/modules/quest3.wifi /lib/modules/quest3.tracking || rm -f $file; done
+  rm -rf /lib/modules/own /usr/bin/qscreen /bin/qscreen /usr/bin/q3slogo /usr/bin/q3scharge
+  ( while :; do getty -L -n -l /bin/bash 115200 ttyGS0 xterm-256color; sleep 1; done ) &
+  export CONSOLE=$! _Q2P_DONE=1
+  exec sh /init.q3s
+}

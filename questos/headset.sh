@@ -1,0 +1,52 @@
+#!/system/bin/sh
+# Quest OS, root. The installer's steps on the headset. Only "reserve", "finish" and "remove" change anything, and only in /data/steamos.
+H=/data/steamos; B=/dev/block/by-name/boot_a; U=/dev/block/by-name/userdata
+no() { echo "NO $*"; exit 1; }
+sum() { sha256sum < "$1" | cut -c1-64; }
+part() { d=$(basename $(readlink -f $1)); echo "$d $(cat /sys/class/block/$d/start) $(cat /sys/class/block/$d/size)"; }
+undo() { rm -f /data/steamos/disk.img /data/steamos/disk.map; no "$*"; }
+[ "$(id -u)" = 0 ] || no "no root"
+case $1 in
+facts)   # only reads
+  echo "device $(getprop ro.product.device)"
+  echo "build $(getprop ro.build.version.incremental)"
+  echo "slot $(getprop ro.boot.slot_suffix)"
+  echo "state $(getprop ro.boot.verifiedbootstate) $(getprop ro.boot.flash.locked)"
+  echo "boot_a $(part $B)"
+  echo "userdata $(part $U)"
+  echo "lun $(basename $(readlink -f /sys/block/sde/device)) $(basename $(readlink -f /sys/block/sda/device))"
+  echo "blocks $(cat /sys/block/sda/queue/logical_block_size) $(cat /sys/block/sde/queue/logical_block_size)"
+  echo "data $(awk '$2 == "/data" { print $3; exit }' /proc/mounts)"
+  echo "free $(df -k /data | tail -n 1 | awk '{ print $4 }')"
+  echo "battery $(cat /sys/class/power_supply/battery/capacity) $(cat /sys/class/power_supply/battery/temp)"
+  echo "mark $(dd if=/dev/block/sde bs=128 skip=72 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \n')"
+  echo "boot_sum $(sum $B)"
+  echo "ours $(dd if=$B bs=4096 count=1 2>/dev/null | grep -c q3s_rootdev=dm-0)"
+  echo "there $([ -e $H ] && echo yes || echo no)"
+  echo "OK";;
+reserve)   # $2: bytes. $H holds q3setup and q3disk already
+  [ -e $H/disk.img ] && no "$H/disk.img exists already"
+  [ $(($(df -k /data | tail -n 1 | awk '{ print $4 }') * 1024)) -gt $(($2 + 12000000000)) ] || no "not enough free space"
+  fallocate -l $2 $H/disk.img || undo "the space could not be reserved"
+  chmod 600 $H/disk.img; sync
+  $H/q3setup map $H/disk.img > $H/disk.map 2> $H/map.txt || { cat $H/map.txt; undo "the reserved file cannot be used"; }
+  $H/q3setup mark $H/disk.map $H/disk.img > $H/map.txt 2>&1 || { cat $H/map.txt; undo "the markers could not be written"; }
+  sync; echo 3 > /proc/sys/vm/drop_caches
+  # The markers were written through Quest OS's file system. SteamOS reads the bare storage: only if they are readable there too is this storage usable.
+  $H/q3disk check $H/disk.map $U > $H/map.txt 2>&1 || { cat $H/map.txt; undo "Quest OS keeps this file encrypted or somewhere else. It was deleted again."; }
+  echo "OK $(wc -l < $H/disk.map) pieces";;
+finish)
+  $H/q3setup map $H/disk.img 2>/dev/null | cmp -s - $H/disk.map || no "SteamOS's space has moved"
+  $H/q3disk check $H/disk.map $U > /dev/null 2>&1 || no "a marker is damaged"
+  chmod 600 $H/disk.img $H/disk.map $H/start.img $H/start.sha $H/questos.img $H/questos.sha; chmod 700 $H/q3disk $H/q3setup $H/switch.sh
+  chattr +i $H/disk.img || no "the file could not be locked against moving"
+  sync; echo "OK";;
+remove)
+  [ "$(dd if=$B bs=4096 count=1 2>/dev/null | grep -c q3s_rootdev=dm-0)" = 0 ] || no "boot_a still holds SteamOS's start. Run the rescue first."
+  chattr -i /data/steamos/disk.img 2>/dev/null
+  rm -f /data/steamos/armed /data/steamos/start.img /data/steamos/start.sha /data/steamos/questos.img /data/steamos/questos.sha /data/steamos/disk.map \
+    /data/steamos/disk.img /data/steamos/map.txt /data/steamos/written.txt /data/steamos/disk.ranges /data/steamos/q3disk /data/steamos/q3setup /data/steamos/switch.sh /data/steamos/headset.sh
+  rmdir /data/steamos 2>/dev/null; sync; [ ! -e /data/steamos/disk.img ] || no "it could not be deleted"
+  echo "OK $(ls $H 2>/dev/null | wc -l) other files left in $H";;
+*) no "unknown step";;
+esac

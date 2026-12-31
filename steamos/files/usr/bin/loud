@@ -1,0 +1,4 @@
+#!/bin/bash
+# loud [gain] [top]: how loud the speakers are (kept over restarts). gain 0 to 3, top at most 0.2. Without anything: says it
+[ -z "$1" ] || { echo "$1 ${2:-0.2}" > /var/lib/quest3/loud; cat /var/lib/quest3/loud > /dev/shm/q3sgain; chmod 644 /dev/shm/q3sgain; }
+cat /dev/shm/q3sgain

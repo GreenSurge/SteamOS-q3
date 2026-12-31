@@ -1,0 +1,22 @@
+#!/bin/bash
+# /opt/q3sound/q3sound (Quest 3): starts the audio DSP with the two Meta programs its audio part waits for, then plays what comes
+# into /run/q3s-sound (48 kHz, stereo, 16 bit). At most 10 % loud: Meta's speaker heat protection does not run here.
+H=/opt/q3sound; A=$H/android; say() { echo "quest3-sound: $*" > /dev/kmsg; echo "$*"; }
+in_android() { LD_LIBRARY_PATH=/vendor/lib64:/apex/com.android.vndk.v34/lib64:/apex/com.android.runtime/lib64/bionic:/system/lib64 exec chroot $A "$@"; }
+temp() { cat /sys/class/power_supply/bq27z561-0/temp; }
+cp -n $H/firmware/* /opt/q3s/firmware/; mkdir -p $A/{dev,sys,proc,data/vendor/audio,vendor/firmware,mnt/vendor/persist}; cp $H/firmware/*.jsn $A/vendor/firmware/
+for d in dev sys proc; do mountpoint -q $A/$d || mount --rbind /$d $A/$d; mount --make-rslave $A/$d; done
+D=/sys/bus/platform/devices/vendor:sensorlock   # the sound card waits until this device has a driver; it gets one that does nothing
+[ -e $D/driver ] || { echo alarmtimer > $D/driver_override; echo vendor:sensorlock > /sys/bus/platform/drivers_probe; }
+cd $H/modules; bad=; for m in $(cat order); do n=${m%.ko}; [ -d /sys/module/${n//-/_} ] || insmod $m 2>/dev/null || bad="$bad $n"; done; say "drivers not loaded:${bad:- none}"
+chmod 666 /dev/adsprpc-smd* /dev/dma_heap/* /dev/urandom
+in_android /vendor/bin/pd-mapper & sleep 1
+grep -q running /sys/class/remoteproc/remoteproc0/state || echo 1 > /sys/kernel/boot_adsp/boot
+i=0; until grep -q running /sys/class/remoteproc/remoteproc0/state; do i=$((i+1)); [ $i -gt 20 ] && { say "the audio DSP does not start"; exit 1; }; sleep 0.5; done; sleep 2
+in_android /vendor/bin/audioadsprpcd audiopd & 
+i=0; until grep -q '^ *0 ' /proc/asound/cards; do i=$((i+1)); [ $i -gt 25 ] && { say "no sound card"; exit 1; }; sleep 1; done
+mix() { ( in_android /system/bin/tinymix "$@" ) > /dev/null; }
+for s in Left Right; do mix "${s}Spk DAI Sel Mux" $s; mix "${s}Spk Speaker Volume" 3; mix "${s}Spk Digital Volume" 127; done
+/usr/bin/loud $(cat /var/lib/quest3/loud 2>/dev/null || echo 0.3 0.1) >/dev/null
+P=/run/q3s-sound; [ -p $P ] || mkfifo -m 666 $P; say "ready: $(grep -m1 '^ *0' /proc/asound/cards)"
+while :; do ( chrt -f -p 20 $BASHPID; in_android /vendor/bin/q3stone - 0.1 ) < $P 2>&1 | grep --line-buffered -E "refused|: -" | while read -r l; do say "$l"; done; sleep 0.2; done

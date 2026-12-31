@@ -1,0 +1,12 @@
+#!/bin/bash
+# The terminal is hidden. Both volume buttons held for 2 seconds, or Ctrl+Alt+T on a keyboard, show it and hide it again.
+flag=/run/q3terminal
+case "$1" in
+  toggle) if systemctl is-active -q q3-terminal; then systemctl stop --no-block q3-terminal; else systemctl start --no-block q3-terminal; fi;;
+  run)
+    export DISPLAY=:0 HOME=/root LANG=C.UTF-8
+    touch $flag; chmod 644 $flag
+    setpriv --reuid=steamos --regid=steamos --init-groups env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0 python3 -B /opt/q3look/terminal_vr.py > /var/log/q3s/terminal.txt 2>&1 &
+    xterm -name q3terminal -fa Monospace -fs 16 -geometry 88x34+326+520 -bg '#0a0f18' -fg '#dfe7f2' -bw 0 -e bash -c 'echo "SteamOS terminal. Hold both volume buttons for 2 seconds to hide it, or type exit."; echo; exec bash';;
+  *) echo "terminal toggle";;
+esac

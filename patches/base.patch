@@ -1,0 +1,1208 @@
+diff --git a/image/src/hmd/driver_q2hmd.cpp b/image/src/hmd/driver_q2hmd.cpp
+index e3bf48a..135d2e4 100644
+--- a/image/src/hmd/driver_q2hmd.cpp
++++ b/image/src/hmd/driver_q2hmd.cpp
+@@ -126,12 +126,39 @@ static void meta_distort(int eye, float cx, float cy, float uv[3][2])
+ }
+ static bool Q3 = false;
+ static const float LA3[11] = {1.0f,1.048f,1.1061f,1.1757f,1.2621f,1.3728f,1.5371f,1.7883f,2.0173f,2.2049f,2.3636f};
+-static const float EW3 = 2064.0f, EH3 = 2208.0f, FOCAL3 = 0.0301937f / (0.0430344f / 2064.0f), SHIFT3 = 147.0f, SIN21 = 0.35836795f, COS21 = 0.93358043f;
++static const float EW3 = 2064.0f, EH3 = 2208.0f, FOCAL3 = 0.0301937f / (0.0430344f / 2064.0f), SIN21 = 0.35836795f, COS21 = 0.93358043f;
++// Live lens settings, to compare on the head: /var/lib/q2/lens3 = "shift curve tilt up size", whole numbers: pixels from the screen's
++// middle to the lens, % of the curve, tilt of the screens in 0.1 degrees, pixels up, % of the picture's size.  "147 100 210 0 100" is Meta's lens.
++static float SHIFT3 = 147.0f, CURVE3 = 1.0f, UP3 = 0.0f, SIZE3 = 1.0f, SIN3[2] = { SIN21, SIN21 }, COS3[2] = { COS21, COS21 };
++// How each screen sits behind its lens on this very headset, on top of the model's numbers: pixels outwards and upwards, and more tilt.
++// Meta's compositor adds them too (its "Mesh Decenter Correction"), from calibration/display/screen_offset.json.
++static float OUT3[2], RISE3[2];
++// Meta's own picture as a table: the direction (tangent right, up) at each point of a 97 x 97 mesh over each eye's half, measured in Quest OS
++// on this headset (/var/lib/q2/lens.map).  The lens does not point straight ahead: the numbers above alone put
++// the picture 4 degrees too high in the middle and 2.5 at the edges.  /var/lib/q2/map3 = 0: do not use it.
++static float MAP3[2][97][97][2]; static bool map3_there, map3_on;
++static void map3_load()
++{
++	int fd = open("/var/lib/q2/lens.map", 0), head[2] = { 0, 0 };
++	if (fd < 0) fd = open("/usr/share/q3svr/lens.map", 0);   // from the start image
++	if (fd < 0) return;
++	bool ok = read(fd, head, 8) == 8 && head[0] == 0x504d3351 && head[1] == 97; long got = 0, n;
++	while (ok && got < (long)sizeof MAP3 && (n = read(fd, (char *)MAP3 + got, sizeof MAP3 - got)) > 0) got += n;
++	close(fd); map3_there = ok && got == (long)sizeof MAP3;
++	for (int i = 0; map3_there && i < 2 * 97 * 97 * 2; i++) { float t = (&MAP3[0][0][0][0])[i]; if (!(t > -50 && t < 50)) map3_there = false; }
++}
+ static void quest3(int eye, float u, float v, float uv[3][2])
+ {
+-	float dx = (u - 0.5f) * EW3, dy = (v - 0.5f) * EH3, down = eye ? -SIN21 : SIN21, across = -COS21;
+-	float x = (dx * across + dy * down + (eye ? SHIFT3 : -SHIFT3)) / FOCAL3, y = (dy * across - dx * down) / FOCAL3;
+-	float s = cr10(x * x + y * y, LA3), l = eye == 0 ? -T_OUT : -T_IN, r = eye == 0 ? T_IN : T_OUT;
++	if (map3_on) {
++		float a = (u < 0 ? 0 : u > 1 ? 1 : u) * 96, b = (v < 0 ? 0 : v > 1 ? 1 : v) * 96; int i = a >= 95 ? 95 : (int)a, j = b >= 95 ? 95 : (int)b; a -= i; b -= j;
++		float t[2]; for (int k = 0; k < 2; k++) t[k] = (MAP3[eye][j][i][k] * (1 - a) + MAP3[eye][j][i + 1][k] * a) * (1 - b) + (MAP3[eye][j + 1][i][k] * (1 - a) + MAP3[eye][j + 1][i + 1][k] * a) * b;
++		float l = eye == 0 ? -T_OUT : -T_IN, r = eye == 0 ? T_IN : T_OUT;
++		for (int c = 0; c < 3; c++) { uv[c][0] = (t[0] - l) / (r - l); uv[c][1] = (T_UP - t[1]) / (T_UP + T_DN); }
++		return;
++	}
++	float dx = (u - 0.5f) * EW3, dy = (v - 0.5f) * EH3, down = eye ? -SIN3[1] : SIN3[0], across = -COS3[eye];
++	float x = (dx * across + dy * down + (eye ? SHIFT3 + OUT3[1] : -SHIFT3 - OUT3[0])) / FOCAL3, y = (dy * across - dx * down + UP3 - RISE3[eye]) / FOCAL3;
++	float s = (1.0f + (cr10(x * x + y * y, LA3) - 1.0f) * CURVE3) * SIZE3, l = eye == 0 ? -T_OUT : -T_IN, r = eye == 0 ? T_IN : T_OUT;
+ 	for (int c = 0; c < 3; c++) { uv[c][0] = (x * s - l) / (r - l); uv[c][1] = (y * s + T_UP) / (T_UP + T_DN); }
+ }
+ static int OLDLENS = 0;
+@@ -181,6 +208,7 @@ public:
+ 	{
+ 		if (OLDLENS) { *l = -TPROJ; *r = TPROJ; *t = -TPROJ; *b = TPROJ; return; }
+ 		*l = e == Eye_Left ? -T_OUT : -T_IN; *r = e == Eye_Left ? T_IN : T_OUT; *t = -T_UP; *b = T_DN;
++		if (Q3) { *t = -T_DN; *b = T_UP; }   // OpenVR's matrix puts "bottom" at the upper edge of the picture: 47 degrees up and 57 down, measured in a program
+ 	}
+ 	DistortionCoordinates_t ComputeDistortion(EVREye e, float u, float v) override
+ 	{
+@@ -327,6 +355,67 @@ static void vel_poll()
+ 	if (fd >= 0) { char b[4] = { 0 }; if (read(fd, b, 3) > 0) v = b[0] != '0'; close(fd); }
+ 	if (v != g_vel_local) { Log("q2hmd: angular velocities in %s axes\n", v ? "device" : "world"); g_vel_local = v; }
+ }
++// Quest 3: more time to predict, in ms, for what the screen needs after the flip (drawing the rows, turning the light on), which
++// nothing here can measure.  The pose is sent as that much older than it is.  /var/lib/q2/leadms (0-40) changes it live.
++static volatile int g_lead_ms = 0;
++static void lead_poll()
++{
++	int fd = open("/var/lib/q2/leadms", 0), v = 0;
++	if (fd >= 0) { char b[8] = { 0 }; long n = read(fd, b, 7); close(fd); for (int i = 0; i < n && b[i] >= '0' && b[i] <= '9'; i++) v = v * 10 + (b[i] - '0'); }
++	if (v > 40) v = 40;
++	if (v != g_lead_ms) { Log("q2hmd: %d ms more to predict for the screen\n", v); g_lead_ms = v; }
++}
++// Whole numbers from a file, in place of the standard ones; true when they differ from the last time
++static bool numbers3(const char *path, int count, const int *standard, const int *lo, const int *hi, int *now)
++{
++	int v[8], fd = open(path, 0);
++	for (int i = 0; i < count; i++) v[i] = standard[i];
++	if (fd >= 0) {
++		char b[96] = { 0 }; long n = read(fd, b, 95); close(fd); const char *p = b, *end = b + (n > 0 ? n : 0);
++		for (int i = 0; i < count; i++) {
++			while (p < end && *p != '-' && (*p < '0' || *p > '9')) p++;
++			if (p >= end) break;
++			int sign = 1, a = 0; if (*p == '-') { sign = -1; p++; }
++			while (p < end && *p >= '0' && *p <= '9' && a < 100000) a = a * 10 + (*p++ - '0');
++			v[i] = a * sign;
++		}
++	}
++	bool changed = false;
++	for (int i = 0; i < count; i++) { v[i] = v[i] < lo[i] ? lo[i] : v[i] > hi[i] ? hi[i] : v[i]; changed |= v[i] != now[i]; now[i] = v[i]; }
++	return changed;
++}
++static void turn3(double degrees, double *sine, double *cosine)
++{
++	double a = degrees * 0.017453292519943295, q = a * a;
++	*sine = a * (1 - q / 6 * (1 - q / 20 * (1 - q / 42))); *cosine = 1 - q / 2 * (1 - q / 12 * (1 - q / 30 * (1 - q / 56)));
++}
++// lens3: see SHIFT3.  screens3 = "left out, up, tilt, right out, up, tilt": 0.01 pixels and 0.001 degrees, see OUT3.
++// pitch3: how far the lenses look up from straight ahead of Meta's head pose, 0.01 degrees.
++static double g_pitch3[2] = { 0, 1 };
++static bool lens3_poll()
++{
++	static const int s1[5] = { 147, 100, 210, 0, 100 }, lo1[5] = { 0, 50, 0, -200, 70 }, hi1[5] = { 300, 150, 400, 200, 130 };
++	static const int s2[6] = { 0, 0, 0, 0, 0, 0 }, lo2[6] = { -8000, -8000, -3000, -8000, -8000, -3000 }, hi2[6] = { 8000, 8000, 3000, 8000, 8000, 3000 };
++	static const int s3[1] = { 0 }, lo3[1] = { -1500 }, hi3[1] = { 1500 };
++	static int v[5] = { 147, 100, 210, 0, 100 }, e[6], pitch[1];
++	if (numbers3("/var/lib/q2/pitch3", 1, s3, lo3, hi3, pitch)) {
++		turn3(pitch[0] * 0.005, &g_pitch3[0], &g_pitch3[1]);   // half the angle, for the quaternion
++		Log("q2hmd: lenses look up by %d/100 deg\n", pitch[0]);
++	}
++	static const int s4[1] = { 1 }, lo4[1] = { 0 }, hi4[1] = { 1 }; static int use[1] = { 1 };
++	bool table = numbers3("/var/lib/q2/map3", 1, s4, lo4, hi4, use) && map3_there;
++	if (table) { map3_on = use[0]; Log("q2hmd: lens table %s\n", map3_on ? "on" : "off"); }
++	bool lens = numbers3("/var/lib/q2/lens3", 5, s1, lo1, hi1, v), screens = numbers3("/var/lib/q2/screens3", 6, s2, lo2, hi2, e);
++	if (!lens && !screens) return table;
++	SHIFT3 = v[0]; CURVE3 = v[1] * 0.01f; UP3 = v[3]; SIZE3 = v[4] * 0.01f;
++	for (int eye = 0; eye < 2; eye++) {
++		double sine, cosine; turn3(v[2] * 0.1 + e[eye * 3 + 2] * 0.001, &sine, &cosine);
++		SIN3[eye] = (float)sine; COS3[eye] = (float)cosine; OUT3[eye] = e[eye * 3] * 0.01f; RISE3[eye] = e[eye * 3 + 1] * 0.01f;
++	}
++	Log("q2hmd: lens: shift %d px, curve %d %%, tilt %d/10 deg, up %d px, size %d %%\n", v[0], v[1], v[2], v[3], v[4]);
++	Log("q2hmd: screens: left %d %d %d, right %d %d %d\n", e[0], e[1], e[2], e[3], e[4], e[5]);
++	return true;
++}
+ static double g_aacc[3];
+ static int angacc_mode() { static int m = -1; if (m < 0) m = envi("Q2VR_ANGACC", 0); return m; }
+ static void angacc_note(const double o[8])
+@@ -1556,7 +1645,7 @@ public:
+ 	{
+ 		DriverPose_t p = {};
+ 		p.poseIsValid = true; p.result = TrackingResult_Running_OK; p.deviceIsConnected = true;
+-		p.qWorldFromDriverRotation.w = 1; p.qDriverFromHeadRotation.w = 1; p.qRotation.w = 1;
++		p.qWorldFromDriverRotation.w = 1; p.qDriverFromHeadRotation.w = g_pitch3[1]; p.qDriverFromHeadRotation.x = g_pitch3[0]; p.qRotation.w = 1;
+ 		Lock lk(&g_poselock);
+ 		p.vecPosition[1] = 1.6; p.willDriftInYaw = true;     // 3DoF IMU, no magnetometer
+ 		double o[8];
+@@ -1574,7 +1663,7 @@ public:
+ 				q2ts n; clock_gettime(1 /*CLOCK_MONOTONIC*/, &n);
+ 				double age = (n.tv_sec + n.tv_nsec * 1e-9) - o[4];
+ 				static int pto = envi("Q2VR_POSEAGE", 1);
+-				if (pto && age > 0 && age < 0.1) p.poseTimeOffset = -age;
++				if (pto && age > 0 && age < 0.1) p.poseTimeOffset = -age - g_lead_ms * 0.001;
+ 			}
+ 			// angular velocity (head frame, as q2pose has it) so SteamVR can predict ahead
+ 			double ps = g_pred_pct / 100.0;   // desk-389
+@@ -1643,6 +1732,7 @@ public:
+ 		}
+ 		Log("q2hmd: lens model %s, IPD slider position %d: FOV inner %.3f outer %.3f up %.3f down %.3f (tan), lens %.1f mm in\n",
+ 		    OLDLENS ? "old" : Q3 ? "Meta Quest 3" : "Meta Quest 2", IPDPOS, T_IN, T_OUT, T_UP, T_DN, LENS_IN * 1000);
++		if (Q3) { map3_load(); map3_on = map3_there; Log("q2hmd: lens table %s\n", map3_on ? "loaded and on" : "not there"); }
+ 		Log("q2hmd: Init (host %p props %p)\n", (void *)g_host, (void *)g_props);
+ 		hmd = new Q2Hmd();
+ 		bool ok = g_host->TrackedDeviceAdded("Q2HMD-0001", TrackedDeviceClass_HMD, hmd);
+@@ -1662,7 +1752,7 @@ public:
+ #if Q2HMD_EXPERIMENTAL_ROOM_CALIBRATION
+ 		if (frames % 10 == 0 && hmd) hmd->RoomPoll();
+ #endif
+-		if (frames % 30 == 0 && hmd) { hmd->PollIpd(); hmd->PollHz(); hmd->PollPage(); pred_poll(); vel_poll(); }
++		if (frames % 30 == 0 && hmd) { hmd->PollIpd(); hmd->PollHz(); hmd->PollPage(); pred_poll(); lead_poll(); if (Q3 && lens3_poll()) { VREvent_Data_t none = {}; g_host->VendorSpecificEvent(hmd->id, VREvent_LensDistortionChanged, none, 0); } vel_poll(); }
+ 		if (frames % 90 == 0 && hmd) hmd->PollWorn();
+ 		// q2vrtest touches /dev/shm/q2ctl-go once vrserver has answered Steam's SetActionManifestPath (fallback: ~90 s)
+ 		bool go = false;
+diff --git a/quest3/heat b/quest3/heat
+new file mode 100644
+index 0000000..14982ba
+--- /dev/null
++++ b/quest3/heat
+@@ -0,0 +1,24 @@
++# hot: true when a sensor is at its limit, or when the battery's own gauge gives no reading.
++# batt-virt-usr and surf-virt-usr need virtual_sensor.ko, which this image does not have; they count when they are there.
++zones=${zones:-/sys/class/thermal}
++hot() {
++  seen=
++  for z in $zones/thermal_zone*; do
++    name=
++    read -r name < $z/type || continue
++    case $name in
++      bq27z561-0|batt-virt-usr) max=45000;; surf-virt-usr) max=45000;;
++      chg-usr) max=70000;; pcb1-usr|pcb2-usr|pcb3-usr) max=65000;; soc-usr) max=90000;;
++      *) continue;;
++    esac
++    temp=
++    read -r temp < $z/temp || continue
++    case $temp in ''|*[!0-9]*) continue;; esac
++    [ "$temp" -ge 1000 ] && [ "$temp" -le 150000 ] || continue
++    [ "$temp" -ge $max ] && return 0
++    [ $name = bq27z561-0 ] && seen=1
++  done 2>/dev/null
++  [ -z "$seen" ] || return 1
++  name=bq27z561-0 temp="not readable"
++  return 0
++}
+diff --git a/quest3/image.py b/quest3/image.py
+index 2fc882c..6d964b3 100644
+--- a/quest3/image.py
++++ b/quest3/image.py
+@@ -21,9 +21,11 @@ STEAMOS = " quest3_steamos=1 systemd.log_target=kmsg systemd.show_status=0 q3s_r
+ TRACKING = ("qrtr", "qrtr_smd", "videocc_anorak", "qcom_q6v5_pas", "cdsp_loader", "frpc_adsprpc", "ipclite", "synx_driver_v2", "msm_eva", "miscfifo", "dmabuf_reorder", "powerstate_mgr", "virtual_sensor", "meta_swd",
+             "syncboss_miscfifo", "syncboss_powerstate", "syncboss_direct_channel", "syncboss_timesync", "syncboss_spi", "vd6281_adapter", "camera")
+ GUARDED, GUARD = {"syncboss_spi", "meta_swd"}, b"refused (Quest 3S SteamOS port)"
++STEAMOS_USB = STEAMOS.replace(" q3s_rootdev=nbd0", "") + " quest3_usbroot=1 q3s_log=0"
++POWER = "qrtr", "qrtr_smd", "qcom_q6v5_pas", "pdr_interface", "qcom_glink_smem", "pmic_glink", "qti_battery_charger_main", "ucsi_glink"
+ WIFI = "qrtr", "qrtr_mhi", "btpower", "wlan"
+ NOT_FOR_US = {"init", "etc/q3s-storage", "etc/q3s-hardware", "etc/q3s-sound", "lib/modules/modules.load.late", "usr/share/q3smesa.tar.gz", "usr/share/q3smodules.tar.gz",
+-              "usr/share/q3stu.tar.gz", "usr/share/q3saudio.tar.gz", "usr/share/q3sgpu-android.tar.gz", "usr/share/q3sfw/a650_gmu.bin", "usr/share/q3sfw/a650_sqe.fw"}
++              "usr/share/q3stu.tar.gz", "usr/share/q3saudio.tar.gz", "usr/share/q3sfw/a650_gmu.bin", "usr/share/q3sfw/a650_sqe.fw"}
+ HEADER_SIZE = 1584
+ PAGE = 4096
+ NOT_IN_TEST = re.compile("|".join("""
+@@ -94,25 +96,58 @@ def lighter(archive):
+     return gzip.compress(small.getvalue(), 6, mtime=0)
+ 
+ 
+-def desktop(mesa):
++def picture(init):
++    # A line of text in the middle is a mix of its two colours in the warped picture: the self-test took that for a broken one, for ever.
++    for old, new in ((b"    if not bad and diff <= 80:\n",
++                      b"    mixed = all(min((cvt(v) >> s) & 255 for v in srcs) - 8 <= (centre >> s) & 255 <= max((cvt(v) >> s) & 255 for v in srcs) + 8 for s in (0, 8, 16))\n"
++                      b"    if not bad and (diff <= 80 or mixed) and (tfull <= 1.5 or attempt == 2):\n"),):
++        if init.count(old) != 1:
++            raise ValueError(f"init has changed: {old}")
++        init = init.replace(old, new)
++    return init
++
++
++def usb_watch(watch):
++    for old, new in ((b"n=0; old=; h=0; e=0\n", b"n=0; old=; h=0; e=0; gone=0; read -r disk < /run/q3s/disk\n"),
++                     (b"/sys/block/nbd0/stat", b"/sys/block/$disk/stat"),
++                     (b"  if [ $end = poweroff ] && empty; then", b"  if [ -e /sys/block/$disk ]; then gone=0; else gone=$((gone + 1)); fi\n"
++                      b"  [ $gone = 2 ] && { echo \"q3s-watch: the USB drive is gone, restarting\" > /dev/kmsg; bb sleep 1; bb reboot -n -f; }\n  if empty; then"),
++                     (b"the battery is empty, switching off", b"the battery is empty, restarting into Quest OS"),
++                     (b"/usr/bin/systemctl poweroff", b"/usr/bin/systemctl reboot")):
++        if watch.count(old) != 1:
++            raise ValueError(f"disk-watch.sh has changed: {old}")
++        watch = watch.replace(old, new)
++    return watch
++
++
++def desktop(mesa, usb=False):
+     _, tools = port.alpine(USB_IMAGE.read_bytes())
+     files = {name: (data, mode) for name, data, mode in [*port.tools(tools), *port.steamos(HERE / "prebuilt" / "q3nbd")] if name not in NOT_FOR_US}
+     root, mode = files["etc/q3s"]
+-    files["etc/q3s"] = root + b"\n" + text("steamos-root"), mode
++    files["etc/q3s"] = root + b"\n" + text("steamos-root") + (b"\n" + text("usb-root") if usb else b""), mode
++    watch, mode = files["etc/q3s-watch"]
++    watch, count = re.subn(rb"^hot\(\) \{.*?^\}\n", lambda _: text("heat"), watch, flags=re.M | re.S)
++    if count != 1:
++        raise ValueError("the heat check was not found in disk-watch.sh")
++    files["etc/q3s-watch"] = usb_watch(watch) if usb else watch, mode
++    init, mode = files["init.q3s"]
++    files["init.q3s"] = picture(init), mode
+     for name, (data, mode) in files.items():
+         if b"\0" not in data:
+             files[name] = data.replace(b"Quest 3S", b"Quest 3").replace(b"hostname quest3s", b"hostname quest3"), mode
+-    files |= {"etc/quest3": (b"eureka\n", 0o100644), "etc/quest3-status": (text("steamos-status"), 0o100755), "etc/steamos-start": (text("steamos-start"), 0o100644),
++    files |= {"etc/quest3": (b"eureka\n", 0o100644), "etc/quest3-status": (text("steamos-status"), 0o100755), "etc/steamos-start": (text("usb-start" if usb else "steamos-start"), 0o100644),
+               "etc/quest3-wifi": (text("steamos-wifi"), 0o100755), "etc/quest3-wifi-choose": (text("steamos-wifi-choose"), 0o100755),
+               "etc/quest3-vr": (text("steamos-vr"), 0o100755), "etc/quest3-tracking": (text("steamos-tracking"), 0o100755), "etc/quest3-receive": (text("steamos-receive"), 0o100755),
+               "usr/share/q3svr/driver_q2hmd.so": (port.driver((HERE / "prebuilt" / "driver_q2hmd.so").read_bytes()).replace(b"Quest 3S SteamOS\0", b"Quest 3 SteamOS\0\0"), 0o100644),
+               "usr/share/q3svr/libq2vrdisplay.so": ((HERE / "prebuilt" / "libq2vrdisplay.so").read_bytes(), 0o100644),
++              # Meta's lens correction as measured on this headset; private, so not in the repository
++              **({"usr/share/q3svr/lens.map": ((HERE / "lens.map").read_bytes(), 0o100644)} if (HERE / "lens.map").is_file() else {}),
+               "lib/libq3sdirect.so": ((HERE / "prebuilt" / "libq3sdirect.so").read_bytes(), 0o100755),
+               "usr/share/quest3gl.tar.gz": (lighter(mesa), 0o100644)}
+     return [(name, data, mode) for name, (data, mode) in files.items()]
+ 
+ 
+-def build(kernel_path, modules_path, extra=(), mesa=None):
++def build(kernel_path, modules_path, extra=(), mesa=None, power=None):
+     kernel, drivers = port.built(kernel_path, modules_path)
+     forbidden = words("quest3-left-out.txt")
+     names = [pathlib.PurePosixPath(name).name for name, _, _ in drivers]
+@@ -126,13 +161,17 @@ def build(kernel_path, modules_path, extra=(), mesa=None):
+     order = load_order(names, depends)
+     later = load_order(names, depends, ("gpucc_anorak", "msm_kgsl"), order) if extra else []
+     wifi = load_order(names, depends, WIFI, [*order, *later]) if mesa else []
++    charger = load_order(names, depends, POWER, order) if power is not None else []
+     tracking = load_order(names, depends, TRACKING, [*order, *later]) if mesa else []
+-    needed = {*order, *later, *wifi, *tracking}
+-    own = [("init", text("init"), 0o100755),
++    needed = {*order, *later, *wifi, *charger, *tracking}
++    own = [("init", text("init"), 0o100755), ("etc/quest3-heat", text("heat"), 0o100644),
+            ("bin/picture", (HERE / "prebuilt" / "picture").read_bytes(), 0o100755),
+            ("lib/modules/quest3.order", ("\n".join(order) + "\n").encode(), 0o100644)]
+     if mesa:
+-        own += [*desktop(mesa), ("lib/modules/quest3.wifi", ("\n".join(wifi) + "\n").encode(), 0o100644), ("lib/modules/quest3.tracking", ("\n".join(tracking) + "\n").encode(), 0o100644)]
++        own += [*desktop(mesa, power is not None), ("lib/modules/quest3.wifi", ("\n".join(wifi) + "\n").encode(), 0o100644), ("lib/modules/quest3.tracking", ("\n".join(tracking) + "\n").encode(), 0o100644)]
++    if power is not None:
++        own += [("lib/modules/quest3.power", ("\n".join(charger) + "\n").encode(), 0o100644), ("etc/quest3-usb-port", text("usb-port"), 0o100644),
++                ("bin/nosync", (HERE / "prebuilt" / "nosync").read_bytes(), 0o100755), *power]
+     if extra:
+         own += [("lib/modules/quest3.graphics", ("\n".join(later) + "\n").encode(), 0o100644), *extra]
+     own += [entry for entry in drivers if pathlib.PurePosixPath(entry[0]).name in needed]
+@@ -140,7 +179,7 @@ def build(kernel_path, modules_path, extra=(), mesa=None):
+     linux, _ = port.alpine(LINUX.read_bytes())
+     ramdisk = b"\0" * 4 + linux + gzip.compress(archive, 6, mtime=0)
+     pages = lambda data: data + b"\0" * (-len(data) % PAGE)
+-    return header(len(kernel), len(ramdisk), OPTIONS + (STEAMOS if mesa else "")) + pages(kernel) + pages(ramdisk), order
++    return header(len(kernel), len(ramdisk), OPTIONS + (STEAMOS if mesa and power is None else STEAMOS_USB if mesa else " quest3_usbtest=1" if power is not None else "")) + pages(kernel) + pages(ramdisk), order
+ 
+ 
+ def main():
+@@ -148,15 +187,29 @@ def main():
+     options.add_argument("--parts", type=pathlib.Path, default=HERE / "parts", help="folder with Image and modules.tar.gz of the quest3-kernel build")
+     options.add_argument("--steamos", action="store_true", help="the image that starts SteamOS, with its disk on the PC (steamos.py)")
+     options.add_argument("--out", type=pathlib.Path)
++    options.add_argument("--usb", action="store_true", help="with --steamos: SteamOS's disk is a USB drive in the headset (needs firmware-power)")
++    options.add_argument("--usb-test", action="store_true", help="the image that tests whether the headset can run a USB drive (needs firmware-power)")
+     chosen = options.parse_args()
++    files = None
++    if chosen.usb or chosen.usb_test:
++        folder = HERE / "firmware-power"
++        files = [("lib/firmware", b"", 0o40755)] + [(f"lib/firmware/{path.name}", path.read_bytes(), 0o100644) for path in sorted(folder.glob("adsp*"))]
++        if len(files) < 40:
++            return f"{folder} does not have the files for the ADSP."
++    if chosen.usb_test:
++        image, order = build(chosen.parts / "Image", chosen.parts / "modules.tar.gz", power=files)
++        out = chosen.out or HERE / "usb-test.img"
++        out.write_bytes(image)
++        print(f"{out}: {len(image) / 2**20:.1f} MiB, {len(files) - 1} files for the ADSP")
++        return 0
+     extra = graphics(HERE / "firmware", None if chosen.steamos else chosen.parts / "q3sgputest.tar.gz")
+     mesa = chosen.parts / "q2gl.tar.gz" if chosen.steamos else None
+     if mesa and not mesa.is_file():
+         return f"{mesa} is missing: it is in the download q2gl-aarch64 of the workflow build-mesa-gl."
+     if mesa and not (HERE / "firmware" / "qca6490" / "amss20.bin").is_file():
+         return "The files for graphics and Wi-Fi are missing: python quest3\\firmware.py copies them from the headset in Quest OS."
+-    image, order = build(chosen.parts / "Image", chosen.parts / "modules.tar.gz", extra, mesa)
+-    out = chosen.out or HERE / ("steamos.img" if chosen.steamos else "ram-test.img")
++    image, order = build(chosen.parts / "Image", chosen.parts / "modules.tar.gz", extra, mesa, files)
++    out = chosen.out or HERE / ("steamos-usb.img" if chosen.usb else "steamos.img" if chosen.steamos else "ram-test.img")
+     out.write_bytes(image)
+     print(f"{out}: {len(image) / 2**20:.1f} MiB, {len(order)} drivers, {'with' if extra else 'WITHOUT'} the graphics {'driver' if chosen.steamos else 'test'}")
+ 
+diff --git a/quest3/init b/quest3/init
+index 2bfe73b..7cf5a4e 100644
+--- a/quest3/init
++++ b/quest3/init
+@@ -43,6 +43,13 @@ cd /
+ say "$(wc -l < /proc/modules) drivers loaded, not loaded: ${left:-none}"
+ light blue
+ 
++( . /etc/quest3-heat
++  h=0
++  while sleep 2; do
++    if hot; then h=$((h + 1)); say "heat: $name $temp ($h of 5)"; else h=0; fi
++    [ $h -lt 5 ] || { say "too hot or no reading: $name $temp, restarting"; sleep 1; reboot -f; }
++  done ) &
++
+ role=/sys/bus/platform/devices/a600000.ssusb/mode
+ for second in $(seq 20); do [ -e $role ] && break; sleep 1; done
+ echo peripheral > $role
+@@ -76,8 +83,8 @@ fi
+ 
+ ip link set lo up
+ ip link set usb0 up
+-cp /bin/picture /bin/qscreen
+-qscreen > /tmp/picture.txt 2>&1 &
++cp /bin/picture /usr/bin/qscreen
++/usr/bin/qscreen > /tmp/picture.txt 2>&1 &
+ 
+ tell() { printf '%s\n%s\n' "$1" "$2" > /run/quest3-message.new; mv /run/quest3-message.new /run/quest3-message; }
+ load_graphics() { for name in $(cat /lib/modules/quest3.graphics); do insmod /lib/modules/$name || echo "$name did not load"; done; }
+@@ -86,6 +93,10 @@ if grep -q quest3_steamos=1 /proc/cmdline; then
+   . /etc/steamos-start
+   steamos
+ fi
++if grep -q quest3_usbtest=1 /proc/cmdline; then
++  . /etc/quest3-usb-port
++  usb_port > /tmp/usb-port.txt 2>&1
++fi
+ graphics() {
+   tell "Testing the graphics chip" "please wait"
+   load_graphics
+@@ -113,7 +124,7 @@ for name in udc leds drm remoteproc typec block input rfkill iio; do echo "== $n
+ cat /sys/kernel/debug/devices_deferred > $report/waiting.txt
+ sleep 35
+ { echo "after 35 s"; for path in /sys/class/regulator/*; do echo "$(cat $path/name) $(cat $path/state) users=$(cat $path/num_users)"; done; } > $report/regulators-later.txt 2>&1
+-cp /tmp/picture.txt /tmp/graphics.txt $report/
++cp /tmp/picture.txt /tmp/graphics.txt /tmp/usb-port.txt $report/
+ for path in /sys/class/backlight/*; do echo "${path##*/} $(cat $path/brightness) of $(cat $path/max_brightness)"; done > $report/backlight.txt 2>&1
+ for path in /sys/class/drm/*/measured_fps /sys/kernel/debug/dri/0/encoder*/status /sys/kernel/debug/dri/0/crtc*/status; do echo "== $path"; timeout 2 cat "$path"; done > $report/shown.txt 2>&1
+ dmesg > $report/dmesg.txt
+diff --git a/quest3/prebuilt/driver_q2hmd.so b/quest3/prebuilt/driver_q2hmd.so
+index 3723f4f9a0b49dff275a75f65929f86e0e7f3942..b6ca5e2b5f329a519cd74246ed0500f5e4b37c86 100755
+GIT binary patch
+delta 27073
+zcmc(|d0bRS7B*bBn}%){*%uLeVbKOOf`EccY(P-J6-hKsBC85&tAHjNlQb@gsL4#<
+zl!-=@h*2XjF@s~A*hv^Q%Zz3lG|OZUY8KRFMvWRt?DY3k-MWfBdB6A1_x^sDs(R|2
+zQ&p#`POW`ueMQ^!wbp6XG@X-E7CUBH34c_V5Q&G`Umac*pJi2W)opchGNQVD`FvTF
+zONl2gjp7k*lL!(&4*vmvZzjkXn_gAun_ks&kLpfS$jGE>Re}Pr5a)YE@V%nMH@!j|
+zq(Slj_k7S-q(4SH@k{C>SMH2?tNqJ;JNqsE@VBwM-~XPTkm6{^J|FskW|@>uWlgj+
+zg8v<Jz@iP7G__Vb+-G+DlBIJOlZLsKHKcmclE%60Z}r0R`E!>otFzA~_chclqc8g0
+z?+6hJ(E2F(TsK_Fe~cGS#wfVi3l9{y)eDaic$yb}xloalt>6x#CVX8)*t{6X1chOi
+z7w#kQ3NJiuszP7ug^v;V(pzu`AvO`Q;+6<Png!nEg>M%4RxkYNc}l`9UicA#w|e2$
+z`JhMoq{AyBjYZ%&<b{)31wZ12htw(fF)w_pz`MNgMfD2(C%{?yH>%+8;VeW*w-<v^
+z;5}Y={UC+@f)}1`Qt)eD_{azaC!#N)>UsL)mq;Z-e=~vuMHU4Q@xtF2px`lHxc@)}
+zH+$jF_ET`H7ye|ll0HfEig1V$O!LBz?N(Gb%L~8oHwCZo!mkUw)(a;uEA&epUJ-f`
+zvBC?F5V&e~)Ls)JRBU@qF-sbBV@0%5;)#85)j+YBX##gJ28C5&nAL|tm;@eC(FbP+
+zSbb{y;M~B9h^2jS#il9|EBfGirTr@rO?@H^s&u%`eQ^IixU&x)&<Eez2M_FnxAeh-
+zZs1D@Y3&ms+6j;D=z|B}U_iI*gNO9NkMzMq`{2j=;9)S{1E@8qHi%Ucs}QDRJ$)=F
+z<3Nl5Cz3wrnbPM9zm~_*6@ga$^|p&ACs$27Oj`mc`mKt1al)zlm(lM7)9I0*u`$aV
+z8-_L3RyNEXR-e&$Z^N)fa~C(>X0Kd&;Mbr%(m)oP+h|_2WXVGF@}=ggmFA?HVd-gU
+z=9;<l{SRyn{<l=XNJg0(YwPAML!^1>iXrCe<qh}FWr3umA?9Uui&zA>7}F3YMvyhu
+z-7l#8>DQ*H0}qA{lnjfPEHf{wo!c;%J{5LP=&*Y$k)^t-VfDj#&N2>M2^%d1Em~4p
+zGq=WExwyu>WHB8UaZ$Tu-aKlGd_D=H?Tu#pl7_kFWlPLU8|K#3RWCEoThhRUnj5Pd
+z=FVO0f1opRgHK3b*(h)ZEr>lD(HB&x8#AbGKucKPh^2MQs%tao?g6JXNPb;h!7Z_i
+zFj(3f4;+j8Ns6o=UTd!zWo9}uFRQFtgz`4}(^rgd-jdJ_oj+*m(A_3@MCy!L(Ja$v
+z%@A`#-TYdvX&&~cLy}(0p{V^DyeILphxyqvTyaRY$Kxr4e+Zh(lW?7IkHKBT+R@k}
+z-5w8nCtg-u)o+9KV(%gJi@ts)H1QXY=L>XTiBA7CQgdM(1jRT`Cy<D5@qUB%h_?J=
+z_o~0Q{S-iYf6_|rCbRY<Y0=Nq+*%@cCy>oY2+8c$n%X}g<RxoRQ)#V+xL`mc7#-OX
+z5%N=jt=GNk_13;}7%ya{d<cHChP<RFwwxY`WEzf=>En_JT|a1lz$=KGD3K0QS4i^*
+z4-HtZAzh5GHL8HF8XVg%s-QR7{dMyOkKf34K)VLtrh)Up;N)QBpsPLhPo<l-uPZg&
+zQ9>PMv6?#q=wNG#;X;gjN^44)lR#%%;}e!6iOX8j-mMK!nGOFAU$Woq_LNn4JQv7o
+zDe_BEx&u3`DUxPjA$=z~R&)Gy`hD^!hdEGouaer_`9!{~)wEv;C%so7rJRtQFXPE(
+z5=1g9A;EGeQtsA9wtoVwB2ZvHaUA;qm|3OUJ(gqdGfbu1I)-D%fi(pP-c|$09B%?V
+zq7uesbMP?3RKnc~^D9iCiq(wZbO)J0e<6_c<5&l<3Y9J-lVg7tysJGPr{#tI9D82D
+z9GM)P<-@_909#b%%R@Q#G!u9ugNnc{zz8tTdq@%Z_)Xp}OS6*c$AC4d^1380uNfFC
+z2<NRyQxaYa@Q7LxtCH|Tj9JA(6jiT`r|+kpk-nsV9WoMs&kdRF@Z@VxT%8%vb`?#K
+zH3#=9eVbdWk*{dA?Z3=7v|TIrZ~GZFdwFVL+fQ0u`(>?9dlW?XXl$;peMx<*)_ABw
+zL&|!55%xzo-*~87Lf9YSeh9BcJPY?jI1J%85Kj;eLpX{!Ai#8}f&o!BS8KlM&=J3D
+zBgr>p$tkq&(*aGTz1pahpS2|A7lgaDWM8*d!mHWWYayGj@dg{6@(cV1&!LUyK5&-y
+zp#P<imWD}EQ|Z37<V1<qu<1YG{aOk*f7*wXO+&a|>i5pSBwLQ>po7$7PEdB~ESX+@
+z8%b|PM$&!B#rJhYmOP#^%%vhc2TA?=k$>FA1ZYswi_p?ZFqgkh>UV*+{5w*Q*=N}}
+zjsHT}qO$bjzyXY((Wk#ortkXAQ}!QiNIOO}*mP40lQ%3%p8c1V)<b#+2u)J|^Oj#d
+zWo_CyhgzZ5agu)FCS;^p_^tb!W9#5&s%93&BpDWV`|XHj>OZ0<Wq;0}bEqBacS!!6
+zZ=>)p*uOD$A^eQK9o4eHm$+<F$^D!cRn_fF${cNLktpiwMxw&c6NR7EU#-8ADDgp}
+zs8h3!l(oG9KGf+AKH=wl@UwcZ?bnA7bzh+cpSJu^E9zeGIm((vfHT6++CyzvAI2zB
+z-vYI^<%1Dz<VJ$R&-p~#sg1hHcX{fhwyQHs(145Eewkm?=3X_i4UJu9w%4Q8oUjsG
+z@8ziuzqZRT<k!k|Xyv56(&Oo}ycR0!C0p<54A$Tx+Is?s+r3KD=3YzW>r1o{<^#dL
+zZJuB(RHbnr!!SEHXl%XU?Xc_~Et5K5&TEAX#?NT(01c{>(R5kLM#?RV6&k&x57C`B
+zi8?GpM$1PU1W_NFK8bZ%uJx12^8Zb&b#Y;D5oDQH`u3XHD3niLI@VCwYlRDQ-bLO`
+zlM~QmY#425P5OBH=xxE#U1U*=EJ=fnECmu{F_NbOI{hqkPI@uD&f~ks-5UQ)K<9Zg
+zjUQIjuZvtxl}T@4=f`HUxs0wHmLJ=EDI*6hK8rQ_9q{vXW3=+$&Gh48d0{LO4h2TZ
+z1}VtZW~M1=Q^HuT`GBJ*vUO*GOE%MuH(?}`CR_IexK^6!xwJctvp}tXYey{Sh|$ZY
+zAX2a2zadutmjKt@X5@TM#@VKyLs+4Xz58hCvCDfK?gGnfynn!ZH(s6xmU$GI(dqxP
+ziT*d;sM#4ugNF|fJrK~D`*J{M)vE!WYYzu>n#{Cx_^K43T0?@dZw&Zcbr|Q8PsGVH
+z6uBKlpG|)rZt<;X59s{CM2#5@j*9k@PDzS4_MCpQ)Ec|DL4zdCL}OwkD0^n>Q%{xh
+zEFH>`n_YVw2#eR7jpRtYQFGn1h4D}PQ)_9}t0l+~lQr1LbhhzQV@|R(*_8*nYP_|m
+zW&Kkz@<KGpg=4d2AHBtBK2YL7X-YcFB~q{XONomKtqpD7HV$D6{K$V-@>^DU9sH8C
+zVH;QLG++6fUp-rzk-#t7=ysEi)aM2eWmeFt<r9c!O=R=owWe!F$h8sR=^#t9IldLR
+zO@D3V&IEEo17mzy>mVsx0Jf$&l9LxaQfe}ji*1H>l(Oi4YhY8UO`3TBPtiMKb75p-
+z)@&&K8J3(?SWZT!JPQ_Gqm6#YqK)2!PL=X7<X{$e@iExRXcE22qlq~m0E5lkpCN;_
+zJMgD4+J`_}tBLk6azGd>fi*NUCl|KJzo@m8sVFzdXG+Ceua7N8d~tfF98mFiX`b%r
+zn7nH(Q{umQZgKuB^Wy5(j>UE|$cO|-{-6zLUl>YG{O}uWd0f>La%le)f5eps5flbP
+z84@0cG%%HnV170QWG&vI4_%hS>T3a1UEDtimLHk1WajYtIu$N+m5;~J6S{HRdZ>LT
+zdh+Y&xx7t0JyKo+jKnvU4o8XD7<mk{UVUYfeAch2^o(M@IxH(j%Z?_}8&8@_^ZiIK
+z=C%7UrNyhETQd9m9S2Wx<skZUW}XA$E7lRW9;T34JZ7nQR*IrzOs2!SwfgqyND@=p
+zl*>~mwDkno+*fB7!lV|!3XX5Pz9b)JHLnfkl$%wa{Sd7@{#Q>loATQJ6A;49?ONT5
+zYvti>Gg0(YKS^>A(!D%2vMu8$<arJ9{=-7zHgGGaZ$F>f&we%`*q$88=E@<MjQGIp
+zh9bc*nB54vH!I13`ESR)c$o!Qxp{BH?8dzfpTF1E@Wq#H4T(^;K6sL=7W0ViUAE5i
+z+ijhvw32LwK3-Zo;E+^nH4<~O(X1V8TvTT^n%}b+TizJ(+LuO5)PPl3Qj7%rtKmPJ
+zI=*dZf^<ToX)0|pfc9OpQBSgI$%ufgxN9GPqZ>tGMPjAkYDBJ?8f`vgM32MfGRd*^
+zr!WCHyK7=w`?m3P(}*PPJI{`%2SyC<_huvvYD>ej5JQ3k=}#jHb>?XK*e~?<k)@jW
+z{`B#YnT|W!eptwqUIwMlfDTHb^yyIgw6?PeQ|;$dr`SDfb&B$RZM{vudS3F2LOI}{
+zD%_u#%dGzOQM_BuKyocU*G4j(oQ6(334F?)G99?G0EkQ}g&zxmi?t?0Q|UtVl(X90
+zoMdG|Qs2X7duS17A%NCo4|RMYalsj2vPE4RnFH4f!5ECQ{^9XN*Fpvx|4gz}zX9F6
+z{alGF0%m##=1W*GF<a6_t{EUBBBkON&z6_Y1-Lktrr42zkk_sG-wY1`&NA%4!XhOO
+z0hZ%Gi|)rVR}7<*8fnX3gpBV<CiSP0n0~1LfX$%O1GB(hFgw8tgBIm9?IiUE9WuD)
+ze=^uXDq?vCvsnh$1h}jcxuCz;m;-a-s6Um)OVL3lX2?}2P2N(oTn)Fn$t>5vUFS5*
+zbJ1M)q@~IhXyza2Qx!Tgq86Ced9Ts8>pr9OUa<>(&*>A=Xp}xGbThwS$Z`x1RmPBz
+z#YSkvNhXbxiN4Y(JyGax)n7ZQk>)?!Y;asVse=c?oIFxrVT_NdGA6~$HRf5D8WUow
+zjeFn@ikWAuvgMf)V`_|V*a}R#kOz!|W9Azz`nkq6z=^)fNIG?HR<bj;e3J#QbW!KN
+z-iypKvz|FrDO`&vT!$!}<A_;K0@EI68ZX_SP&%$27`qsv_rE5Q5iAU&*HQdww5(5>
+zq|`4A9XEi8JB#V8K{13K`pA*o0Dgspvk-SMFO3<-4${$2$v}ls(Qb#4YuB-knB<*M
+z>$g~7E=A(Ypw`VNQ{<~yHE_liX$s>slVCI{)e>Tsk8-|<_A2mw97aaA;El16k>L`F
+zsKsp5bTq8K=ifVGTTgp3YfEi8wWs|?a+x(_<z)lWaWy1@FWHaXT(Z|sJmsO~w<S3O
+zy1|5c%R(Z*U@+6aRp4fJQ9qQ;N^JXBT+DAjpIlx_a#o^*InhJqRj9^QZzRgyelXcb
+zUmwe8;z(0iBid2pBRb$sW6668Zuqp&-K|CV-KNs9$PDWZtpp7-H(74h5IS|#z|qV=
+zZNvOsGLU`ERXX`^8q&c1r*$$${Ep;aovf9b#x|c0lNFk9nb(v&itZgX#HS<q;Ar~q
+zQSUj@Q5{#%Q%0dMcV6~nt^dsv-L&S&nC5X$oZN+lf_2U-mwZ@bW)0Xz7Pl6?d#MVI
+zSAXvNOI%}de)3L#Tk`HFbCb=9fs3Ue{gj^XrN2(hpqH#ae}9SWHV2bWDyNVyDtVlB
+zFFiT2_@zt7dOp8oz4X1~k~!q{sf?*r-*b`^@z#%C@I}SqX+AM?@?$EEp|R*4pqY4T
+zTWRgOy$z+;D;FRAS+`^cT<MB#NdX$aPi&2`jD@dimy~{7IVCG@=af6%Z=4c#*>4HW
+zJ2GYhI!fLb4T~Sw*gAb<=keaB9p$JthK{N??n19vXPa(H2U8M>H|~Fb*_1N42l29A
+zGe0kUvE}`$Dbqi*%&A6C{0Svpk2p(hWxr}$mGMp6cvA>wZN5Q1{aB~aoe1b;?i&9z
+z;~u<CTaT2l>u2j+_laeW=A(elcwnq&*E>G5^z%zHaAE>Mx=#Z-S%hYwg00b~8MQ|h
+zVF_Oix{bW0_@!@kZcb-0aC+?%KJLTUJX=<yD%OVOCO;gTmyGJ^B8OsS7jQPMU~Q%r
+zL&zBz(butn=w7SYH@-U@4ec8;%z(*)WI%lfDI*=PTkAMJ1T2h$sg@K|U4?ey$tNx}
+z%9J|bJs3i0NKQ=QTm+ceWxXO3MQ{G9#C2GsU)cSMrwpyVL%(6Hd{{&3(K?;UXGbZ0
+zKVpDvk(#$XiX1-iRe<YVH~rh_!J39b`t@k*5T}Gp^Xcm|L?$N+xbbA2;WXC$2}lO}
+z25xe+z}*9ej4?xoIC;z8?=N>_a>a-+_Ox@twM}EX*RCEzK2?NBmO{E|j9D;D*8ZOv
+zjw>cxdXF=tDk<#L{GS;n3x<7k<Cs`~u0;|ie=~ruxSV5yLzoDsb$X%u&<t_{8Kr+2
+z8>{J$-M6u~Wn=noMk~t2YZ&@?DO>rp?c3V`DNf=uhS$Y1f6{9XG#f3TVUylu`1jHD
+z+oOa2Jb-Lwn{?gSS$Topar+!UC)0y;k-l>K=s1XG%L<;M)(qJ!Nv24WZCoBpT=g_`
+zTwZoZb>a}2O=&U2byU9_#VW{2usS@2ariW3Zu{A@h1Cc%T?dhOauj9?`QJ1y)6YqU
+zjFra^p#K;*gVo*uTdZ`Jj<5~!$&lj)(0R70I^@LSqOaHnXznbe|F*^Z92zQLrEc4-
+zpa%=xOeHL@)+@9sccjlZQS$rrncOm?S2beuA-h{trCBPZ!Floick)d17LDIV9eJ_(
+zv4!rd*v0LpC&q@;rFjOHn^k#6jjoVx&$EpFT91~j4R2=+W4r<Dhv#fLdJP%L`l?5Z
+zh5t%Soh80ot1SF62x92($a^=2{+u^3tEpyC2s8EZW2F#mtF@njto5;&7=b?-ZzC*b
+z#Lf~|)}9hJ7<LepvKplvN1O9QL&pq(GQ*+Fh?Fx>>SI@Fdw!l~yn+5FfAB!t?XuW2
+zZeMcMvxRRdyva5Z!`qW$>G1LMBK&{*{v@Wy&W|-oa$T6@VhPgL@rmQi7Yp1)8gjwX
+zS>R?<H0%iV)|UF@)XwqAsqpo&FQ_8D$A2qtKK77*^V=RzR<ed<UWU!T154Y3d8yPh
+zexSxbmKqCU17<=DGu>w|70~>GL5@oWz5dvO-iR&e^YB;bZ0?p|;;uB<+*Ls~cSR_|
+z0onG7NSk}7c9gxcKd^zo{BrD-7SJRioMUr8ryXIhNM`s*`|`0i_xzzY_q<%2ySCEi
+zT9##VFPm#~t&nnE_daZMH*T=G8y-WPY;)6|f^5f<6E^qCk09(*oBRGRZSLw*Hh2BE
+zHutKtHuu~gZSDsy+T2U8*xV2H+T4e8v>&mIE<~o;#+l`sr|ilOKl^tRi2Kx9V&6IQ
+ze*3w-KKAzQ_t|@f5qDd{O8d7<{Ov8lHus*jv#wugG}tc&2iSiJ2(<SuB<{bQ$#B?r
+zf1PRn>2qKEOKT&qdw!Md|9M$s|KTrM`=t!xUJybuneL16-i6oPtK)US6qzLXa{nNm
+z;$|5X*BYd_$)Spy66x!1YilmukkZ<a>(;s1&fd7Sx8-;?hOOKg5l_l?=1V8oLI(}R
+zeQ$qE^!--ZC!+E+xrJ`#Qrm<`$J|0UF;^P*g<~H7J^5?xFW+C1FqSe*2kbe&d+jC2
+z6w7Q1WKDu=&6?!O%nEeXy|pxF!CPrLEWYX^otwFpr*x>&nb(;=1(~V*ROdduegc<K
+zh0%x8e5rH)xvshN)C8M*@TQGz4Xe-U+)S`Z8?dnHN1eM8i;C{`g?5HLYDtpMg(cBn
+zCyZJ!b%p(~CSc)9sEs|)JgbHFwKK0@FR{7ZS~R7#%j|o%H`*`0G0Fb(=Oy;uGsX5_
+z&llNuVi~{`U3_YgoQg8obi`gbP_j=e(Ae+1M{A!o*T+8FuCw30+}F<NN+Of!j)_r@
+zA4^=xIudI55i@+SO@)=4h-m%MrEI2OfAld@#=>en>Us;@ES%|9`qd1n&>f~LbY~f$
+z?ml$-ph9<YXra3}ve1nqD=zcKsm$3DSIU>W8{RRuG|=X<(8RL=u42Q+@Ny|&Vb2Cq
+zW<#}+Y-R2CWek>B8?KGKOe?LC^r0eO$7LXjEssd~6#m0FwrN?<mm^LR5+Yx@r0X?Y
+z@oYJd+1g24h4BDho@2N=ye3rUM3giLxw5WZoKs6MSw|R0uRND({9jQKtO8g?unJ%m
+z0WCN#q~uJ(2D7q~OOZ&IH7C$j0yWk`jT50pmRK?b8jhyrOv<Y;+VNsm-!(P2!kCJ;
+z^=gT$AKX2`1j0wzYkl}Gl9Rk-ke@<<j))^MaU50;d1a4-{s8BRvboQ}Q-}8)?9?&1
+zEQfUSFtY;(<q<5vB3RZ{E|q~1w_go#)xuJeq<nWve1&m0mWVB*DvT0VT&zF5hn;Rd
+zybTHDgKA`w)?JTWF<zD^lgs3>+%WkpJu?>9=!fPLYzD+;KZmsg4%LFm<U=l|BKxh{
+zKV-LEEul+Fq8xjCWYbYn&-$kR_()|aePKA(KO45mmpxlvM*i3q)-15A`B&3q>8k~1
+zWzgsLmkke=A43C%>wl~r2ApYEA4@W^Byw)9>MygZ-2emMEDZcG1C}kEdG-G?zYYbm
+zDxHWb)Jy4d(Zv!va#H%tg%CExGGu$v#Q@iW+(K8mo76uMN$i^^OZLY@iF*?3e5n2f
+zxxTJ)1F3%-O5Fun3&2;*=z*Pwp(#P3lief~w9_jMh4k>Gtf<F8R|MShrDCM4p`<J@
+zl=@GO_u=*{ZL*!6K<=2_KXx7VAsP0tzQ*XZ));;F6uOx`JC;jNPHuKAHnKH+UQV@f
+z1>F1a_KeE!C76@zp`e~o+FmosHA&-G#a9|_B+vBRh<rCW0>8Dw*fK)v{s#GeZd9dF
+z>#Q-_%+<z42s7p5B29$VtW^F=$h{x$WYnuAHNQ76Bfqx?r@xXzs(O~?j$l<Htwv$6
+zZfCPzHihObDlSfb^(W7kzO~9)PvkhQyF5eNI}w7csoLJdBecC9WOm1IJDORa8HoyM
+zOUSYJ_+yKUTpQWyL$X#uE@XC)ZjD?M&2~$0{A|EEvK6}=rX(Cs-O_24Cd(3Iy_h!H
+z5*<DMfv#GKWK}{Ei(p$KERyAp6`8f~b9fn@9;c72S@32f#mYs!C9XE)B=zj74@lj@
+z>%_d=*y2yhm?1r{H7raHC1Kbt4NETAG&}V{8!hS$a0NyNY+}u5!Rlhy6Bd$cFMp8K
+zZ%CHxFF?oTu(Z7WtoC>P*-x~S2Sq#Sr2m;Z+%^RHRGLWvAIngsW#`fF^pLw}?OoTU
+z4K}+r$mTv~=sB5>Ca^QR(ioqERTIWJ)|~0x)27dQOXp@~V`19^)kf*Kj{C`bIyY|R
+zaP!9uz3Dw&FQXZET-R%QOV^7vOV@_qN?aRI=2@%>`;)96lp1gnYli$4)lHumvU!aB
+z4tCzmMdC!C-ZOn-0_MKWzXiBnLPQhlNUeKTRV*hjX=h)j$EJ@7VjeyA9613EEscmp
+zdaV0QeAwT`(rgPSnXKtqXBN<LrBV8s1--EbTklqSPwDNBt`~#vw;QCwUdF++ya?}M
+zjp2M9T%5F*+2Q7CtDpTd(%koOvFrKhmG%~?$~YO4ceWL}naj75@(bNI)=AK2H6e?P
+zB)i&3YAcO9lRyKF>^fe+-D<XV1Z!!2x5Bvdtzind`@I6U1rcl&ybi7fu2x?SKg=sS
+z!yAD%lMlM?PFggh_Rb=mdreS*$x@(m?|Q1hloXe1s+z2GuMHY+8Xu8ostL(At(~rO
+zH>2B4hIv_sZfe0=p5SFXd2nrzQ4N>#fp#c#<5w1cXF-9x#X#J)BDg`sT`?IhtW?u<
+zxRJ#DqI<_NkoNAYB=SM{BPHM7B=D4hz7e#KgAP|tZXL7t7xSAG`~B(mGNa=MAHI?M
+z`iQ2|OOb5Ix`tl5rWE6HN*Jn|-3Vb}HXg7=<~Nwqe+!K5)Us77+rRt)eAvI-&yL3V
+zh)-^lGiU00<1S${4Y@1EMk<?$tIb4hI&8v6v+sy>tc|(O7SxT!LH17}i_I`w2d}bQ
+z-&mP*%t}VE22AWzT#e|&ci`Qnz3V!fU?%yra*hSB232i_4cxhQ_H}~JqKBd%gQ8)=
+zx}>3sE!MFx?vv<Ovn67ck;Q5Dfv>5`G_^uQ*w$gk4y@eun9>jsSOa=avY92rCD_3h
+z^vuXFOI#XMKeL0?aKACYF2+?ErMPONHm=4PsU=x2t(`@+cRn5p6KB<m=>SaI(n$K%
+z%o%wwK@)MW0bR3e7#iRel!Ez-@g`$~Z6ey;G2OM1CX6yiaXOAI-V4o|`*W;uLJMOj
+z(9tuK2QZ%fn8<&#p%G^QeE!zefevALtAILY&ekEpc%GmG2{K_#KYPmR{vK?veT2BV
+z(7gL|dP2ESsAMspAX*HHiZsr7Mjw=roZ=J2E|!?~Tg5*ZdkfN$3ZvsrpPadH&1RJT
+ztP(c}VKS-4*aA%Vk%BqqKI><%26zOZ=1UG<FjU^3Q?*8Kw*aqx#9+s%&PX=R;%(<b
+zx@@Q%m1DW+*<v8aPO>_i0WF*j?YTsLM9YTXf@-+~ZtLs`y{tMa?wsIWT{^+d#>Up!
+ze!aw6g)xueeh#-CjWX9(VO&${=Vr^5b4%Bho_%GCD-{-g9Oi!KU+L$12bT#n81r}r
+zx-xO1ic%p19>h8B^y}SG>eqW1f|=!JjZwd0ip#1anXC~R$c2;bs0xy-jNtLeT<z7L
+zFP+6`E`38^yerbLD+!oSJ$?JGZI0t^Pc()*Ct2#lH=K80@N8isv);(bA@+W*zhSP+
+zvvFt)k7xa2J7`$DXYHTSk`4V_PvnhaCvS|li)~9tu(&el2vOQLqnBU~RUW3_4VqE;
+zIm|Yav3~9dFpndI9R_ri!_{L!j|nsn>#?wJhF`hrb+}E*&``c~pB6!%{X<nOhd#8*
+zm#5+a6*i%MV%KbN86iD_#@;>iHk{|8*<@ky-htt^Ln9>^&90Kp+|ClV3E07KVzn5h
+z{Ux0V2TSOVyN8ZsB{Nhm%)!vhw%j|!2}M0SQDt$+Y(3-CpD1>n!zn4>e&1O_wfDr|
+zj{M@rW&|sTO3KI>`3+LgoCRBvWGL1@D9vEm8iymyB8aHI$KuBe)S5vz-80Z}<-a(-
+zG}&CI!)<MQ)|Ovm%42fbdEpscgR84b&G~5nwh&MFyFA!uJOW+vETh<%KxHyNc?L(^
+zHj6QrkWO3?>WoJI)S|PZkb@<i78GB_G=Vtg#x_@;%|cV>_>Y3NxJaDSFfnWew;EzB
+z(BMwE@RwPDGpq$Kt14DpoTSq~%o%0uoz!Xg<Dt?7w#oL#*3$5hA;$3_$BD6Xp)~No
+zfjPq^|EEei8B5|bCG@}LS&n!c4hiwD!tntYg`~$J*;B9!JZxFU!xl_yH6gbd4YOKH
+zb+8kONaOg-*3zJ(>q>ElsN+$bLJ!4}H!;T>^Vy-J*^GfS(bzHxjeuhoqZJt2+++AI
+z;KXck7!zMG8!OBfqveGJ<HLt`&S7fWgzdX?IAAGG-?u%mvZ*u~VGH7RV~;sGdC2w!
+z4?ajO@RRIBV~K^xLo9*vV^YATRJ@N${+o99w+$`GHXEG<wxN~T7UTRN+t6g-K1i4~
+z0YCj<V<~W-uri$~Z8D2Qb2aKrgHb=zP(O(vWLREE7>4{oMqlG#Bhe=q6T)<+JnJCi
+zch)pxg+^zx0LzORWF$UeCJQRhj6~xkno^l0b<k;*S(>&Iy1uf`u@JMpatp>8*c_Zy
+zIE$r$^7r$l;Nqg>O$A5GuNUUpuD|u+o_>427<}6V$=105?M4$ahUbB0IN`05&Z3>I
+zr3FWkH)xP|i<Z_>ixt-=P{SIyjIP)+Og1C$m2pW%)(Y4uRl!|#j@MXZJ~FGpy^7sn
+zsA|@k3QnL^VJu?fP@$!$a}NrJtNRfcxx4&O)dlH=?zhvPD&2TtZ$lx36|l~Rxp^*T
+zxQr%s)Z?WE`wQF)<~>rn$+Nd%fu^-#6lnH9K9@NVGP4I6EzLy<9LTdKVQGRY!!alE
+z@iFBl6?HPg;+=^yGYq*a>t3t-V^e9{ldTN|)x+8fyXTUNSA$C>@p_4VUNJD79how1
+z_F&G=wYh&F4XCvAXPMF=<AwVR-R-zO`Zh8?9y0zwE31d=xJ{y4tFs)aV5X0nkPs8>
+z5bqA@sJyz-J4%oLcW=YIz$D{*WHk+nWVWkV|7dCZ11~q^A<UFtfOiAkT3U=F8v~M9
+zfb;y}DHdY}@G`uXQE5h9h|cr|DuqmnFj-=T8+YsDjeBt5p@Dllf#*$YqA_VylJRvA
+znMa|o#0)mB!@CE>d2k8bTqrYOqO)`oR!U6qC2#I+Sl>$*SIu+O>qAW;k3U~N4~=u3
+zEzGnhCe&1e{C%rW;@!(9<aXn(KtEFf%36)25<lYQbXMtoObMSV{zRqh&T8c8xwu5k
+zceSQ9D0h4ePJf^e;-fX86FA4iJS0F57HfhrAAVHHARL&Pu^nSJ`b3hU8!!y{<K2XM
+z)fz~rRG0dirY_|*LgkwHj4twknQuk7S83baZxHzk&hK}I;v_QQ+Q_|d*%BXyxC{3;
+z<mTr{&Xb}1L?LZ%a9l^r0Eok!34?A2mN8B;z0iHIn#fJq{Qkq-G)ISFBrZB&GrcXC
+z^y1<(+l3bAB4i&fA9F@2r_g-`@!fvdDGe95M|8?z5Zm_0x~zk(AI-}P-E57PJXViW
+zOVF+-`_6(drKmO=(~Qu!u|Ls<%(C=YT0Mi!KFMl=dUhp62t{c+NbOj8{f{(dUQ$>W
+zNleG3W2N+Lyc|g@=M_hEuymz|3*Bgp&em{p!d72M56_F0uF%isCFwizKFP*yxkBnU
+z-yGFJd~#%mCg57ZkDe{;qAA-m4WVP_|3T`dPt8w={&;v&h(6h{y>9y>Cy!r!<x(EX
+zkvAlSelY*xux~?@%Qq}NoTBwwmeU2bsi`PM>)<iTY=Yl6^GwxDD@PEoYLFhOjnw4e
+zbfY%KFoa#62v7Of57fVIs80uJ&Y`301{xkjA}v^8uBDZA3F*%w1VI<{b7N!^EIL=K
+zTPyQ=e%GHLjqUvbMM+TZxirv&b%T@c#5wrKuP4g=lOncb+Sc)jwxt2T5{c+u%PQ8?
+z?n%(JEuqqaA)3X7bl8G98r)0y(}ICgCf&Ed7~i2^ox(2M%0xOcmXUXBo5qerMzA~1
+z^_56}T(BhgZU~OiH@PA|be1+J6wrkWQ~D)fy&}#6HUZkTuvi1<zY8sXm;rR)becvl
+z%1TxILuEr<b~b+e#Abzv8!GGTR%ElG+JecuN`K#?>A}o@W7D*VFTmo8{BP`)w&I!!
+zZz+?M^Die2vL}q*8%#E{i=Au}?NRtWSYzSbhEaBr)+~8Tg0A<q^PVjm+4KWdCl>xJ
+zBXprXcQDpb9XZ-0nN455pMfQgr@T4Yp`4CP&8slZM)l6lPo*E&lcajuYflJ=3C6&Y
+zBpZ^Gw{w4J5*@a9diYaFr3F_ZE-5omTyrR(bn$de(|P*c;yVJnaLz6>lUp1)lulTZ
+z=;+F;(aLOF7HzL9@7>Wdt2*vChsivf!1Yh0%ZG857Y(8-d2+fOk26xPgfDXBK}fLj
+zoUIpw(o5`Am$gKLmXx+>W3pM>J^h9cKOC*VL0JVm^E`-KC0fmio?YnM+p$tMUny`i
+zi)F4aJn-|9DU$RQEv!!oVExMi!@>I3s`@#x$oEl=&3$&N&E1oacY>{#YxlC1{!~9|
+zP~=c7jyG&W>RtM`GUeyD=9-os$uqHa;`*m;CZ6-<VRS~rbWQC!`h3GCoK+miXiS&P
+zsBou$WI-=joiUhlH|QITYs(5viT!i!U~|%S%T`Js(chMtq)KXBZjqeSwtS#wXdx|M
+z{=iJk3Wl=#CA|(U-(PiN+2c%>c5M4Te5yUauI{>yEu|oai3&NvZJTpmbCoe2OC+`;
+z8IBbPTY)@`3o;k<OO16nCkfv`hu@p3d9i?&-~0D|FZOBYfKu;^jRkb$L<!fv*fKf@
+z1AH^%xNi{SC_&HIgj2GOfarb0nXG@_m&01O^G55gRDP&Y89-B4#4?HrE8-b16U}%Z
+z19abtDTq1n&lRN->s<rxH?n^BC@3Cf6o4k&Z$!+2`S<%uY%Q5pNgGym`a4O}NIrnP
+zMROiV81zNJ&1>{W;Wzn_{kE?>N>{Q5$Xj33^<Mm*u6f|$IA<`L?zzDR`w>!TY9ixJ
+zY|~VSofz}L!UG8pj+dr7zYFMR?+ysEOA)!IqdxhjT%Yl#p{P0u3+xsP&YaNox^W5n
+z^cx!FA+r6O?>$>;pUcasMaN)uaSAy5oe04WlW!0G+e7JEr)DQT_fWnDvz1{E+4KfD
+zSg$yOy!;q$bF(WcndqG886A1!Q|Q-@AwFGsFGw`FDQX~^ChraF!uU-iq=0Uxv`6WC
+zn%6Y5A1K%&NW{>+O)1emT6zA)T-Ryr%ACPz_NU)@wzNtsj5Mx3A;?+#n~y90DL$|{
+z>7@E(-y0pFKdo3D$g45s;Z3EN6LMXKxg~Vf>R8R(0J>%Mz?rOu^*imXtRwN8xd@&!
+zTM(~{a(|2|xHvHvE~8`S#;|i}PV@b7VLb^F{}B<xO~9DTk_hnMQfjc5(110uv+X!D
+z3R2FDu+z@Wrc-}ZNs2A%cv8YHjzbb=BvsHisiQ-4dXQuNO0VRO4yBGY{S%lx(qHEe
+zge)%mR4w1`kdz%E#1+t2*NoR+IGe9=>Ax(YerxwgK6KyOgz#V_GtRT4S&v;)W^r&1
+zN6)OS)BNi@I%S<nb8q2+CF{mYepZZbp;?9Wz{3S&xIeqf=)|R-M`FgCd}H4%PmG;z
+z^1Z9j-DI9;T!d+V^Vp3i2jLFR*)!y?`hV}blzjR7ODT{+GatzbUs>q>PG4vu+4GFP
+z=)_DOZF*#&bc#Ov$m#?qv$R|zq`&-2xxp?PfKzQ6x!=;f^>_LvgDv4L`t16o8!S$e
+z9sIj2G2hbf)(`Sa1<S&tDKxw}owHloXmPVW##xLMD>sg}zv&M<sn|!{v5%ntYMxl@
+zOh$`5iH*<`Z|0dS(#CDf9wi@7mrb1k^%xMG#TyK=1^r3qUu6t?8y0i_hHbz*ioYdt
+zdP=>~bVaJq1BNz?>+qR!CHmdBo5!0xu&|{m4Mr{x7S^$0tme6I=-)RK_ctS->OB!Q
+zle#+7htDNTsAXexP!aAvsAr1Bv|!`HIZT7taz3#Pmq64zHEby%;XVP2JB=X((<rxu
+z-oPrF)MHAAA>}M?Se(Mao?gu6THY|d#&5?Wt7J%jH2sK_Dc{h3n}$X?$!nwJvk6+e
+zdlmA64S}mOb#1@W>6^y+VIJfBsA>Y;vdQY}WYgNO=v$jg6pM)q^QjrM)Np(XH9Z;|
+zbG)C6ots*5G=v&<lDKf*y$;jqk0uQG*zab!UWK2Xm3Cv2@lll@{nMlJFjf*Xa?VQ8
+zhI=b4T!{&uT4LNPc}=}lLU0jh>SKwi9mz?t^0B0zOFX%nVVEu9gn`w>71Y|%=53b#
+z*wH&0Z)`t9pM5Mp<$lZ($Kh;KZ^I7=NqZ6e*Yb&+3l0mekeL2OdbuT=rlkRYjGqm1
+zPdITkX_cEMDj7(ec}t_^Gho&CSEk-)!)>k}>^OG|o^dd1k<yOXBjT3IExfp;vi^^A
+zr4ah#9|udmH1bb*^PG8?1LbZAl(g(Jd1Q(ODysF(&B1QW2%e`ETDhfKbE4W`;xzpc
+z9}gAf?Y>=ZIU}85nc0na33q%CA{>f%-p$HlWy{2-QcW7RzG>&55*+7!$>#n(gjxC&
+z{0M3DIBnGVQ_9A72LUzD>SeR6gM=pR1##U@@|6S5U`8|C=HlT8ZkMZ&6JKCzk;(6=
+zspVER^@Q7Kxzj%kTDnCeEzxw9bHqJ;^12&2Gh-{ClWk6w*I+%yw)9^Fj;p17+kO}P
+zUk@i2e=qmP5Z5>N@1Lgq<h9lg*6d9wcEl2P4I5fJ4aw}F7>4ae$FozHyvTa!c1}Fe
+zix|nLOt?WDl`@e|eth}-5uDb-Xni3VKVOQ+Fv7BI2F6aGZBVi&gXA#9n}GFX*mCfl
+z0yaK4Nnk(D9}2tz*SOV;G5!!>>PbZ?O{P!Ab+xXI%0>t2GTRH?{jvPlW3qS%wQp`L
+zq@UAFeHT2vB&d)^Zypr@FS}F5=;_^?2hPF(%KRF1v}^dq=&1nWJ{?WmEo-A*Q%wak
+z6QH@k`q5!nGFaoT<jzqtZ*hqlIT62HVXcm}wlgpzti}D4p4e>4;uKb2`Pf6P+jAwu
+zJ1rW+Cat^r1DB3$j=&bclMmUb9$aQfXVxS_ihAb}n)JlfshqQ8tlXlB+Qcq?Z372O
+zqcTO3=fiKt_710cH(IU$wo9b%L>y~_7D!~hnA6-HPTzQ9WyCbZ)od)Whv7!SDeYuC
+zD+itS<Xw`Bwm(^<?XrAJuRb|igN13vmYhMn#4E#5;;8eWypa3^Zs37~kkPVbfAh9w
+z{*r6xDf;-9QT{yp4`j=6r|8F9W@@1JVO#qfIBFg#ze=ZXjdFB-{Esn={{mStRQ{`v
+zQi(jA9V)+wFxn@-z0Ax#cCNFsKzr~rqg;#YX*_)lTqsQ!@8i3)C)iNQ^N2Ca2eW!9
+zg4>Gre?k^38Cz$tVYql7?rWY1Dsb095FZsE8%KZIdK=5;;B5m_S?#k`G3UW~2$%U-
+zmQ2u6PUo|^VRU<U36>zZf4T4}D^^EL8MuE50=na=D8q531xfGGzdw}}(Z$omO=g~y
+zJW6f~Eu=p`C6Y_@>tg#6md9x6wgi@g`?i@AociSh<jp8Pe!7>#Y^7e>yiH`k>nzA~
+z57Ji@@~^ig>J<r-3u(aiK}<x(_QbfGr9GjMEd{uph{BejD=iH2RSUaods<+ZS;mgZ
+z8O(ja`1N+Pu1kMMp_@9Nj-%$M{q$W$=%p-b*we9?q7*+pFq-Rz=>oGQ-cv50@yXF&
+zp$|Qs<=4e=WbWy#@m-cT*)N5o+OJ|?<xwsFNmP9@_5e}G_)Wzaxd*%T)>GD;4Tw|g
+zn*C@NClgut{rrWPGx0RznFW}J(H+lR%)Pzav!(9zYS+18w%(o(#^=0tZ(;8rf()D3
+za-3bM>Rv0!Xyp6{%5e~BLx&L91q*(l98FI=`$HI*Y+}&iJ)uTJ|FvUaK2PuE(Q*#b
+zWjEcA;iS)syy`KTtksf{wMf|X45<&qLcRquj$qwtz{H`ppMDdU^FSsY*7CiSN~3qC
+zBo*OC6>^f^iLv^~){|}jeC5*dkT);k7;&-o9z|(B&(L{0O+nu(p=xWjF|3U~zB8jg
+zZeg(o7<yK5pU0{6V4O;ayXjXuCum%+)4|Wh>nDxo=5QRH{#<m>SdD7)qf>4_u>83v
+zrGSnI{Ayz$exYIg@j%q>{Zd{RnPlOM35#~?wx_@JY~da4`T#BlKRU!uxtUef$fv`b
+z@Y^<$avA<vz?H!yI^`~Ec)k#em!+WxW;`Dvg><mhC+~g7@C(Jx*J<P4G3GAIOZbVY
+ztrCYEmB#LI#LaGMogR&IOI9xtL+QWvmicty(*_3yx7wxP7rwv(3(YbCO0QlvfbMEb
+z4DKS+^zv@>W-M{qpZ<b=+%}e{N~7D;{j#uqaZr;)r?zMMbo`7vpX=KP;s))W_5^7<
+zJ>H%Wd|}n$wh(Lqgc=KbLr$krPkWRj9$rnlY}S}Q=23$Xj_(srK{&5Z_%?*A`h<rg
+zyrxfh1j5ht36Dbf^*-U-5k7r0><G;Rpc#HM1BD33_X!sxoYyBj1>veb;ZlUx^a<aI
+z@N<2_vk`v1Pk0W(r*DJ@Izy`fXke>V4a`G0UI`yaf59QqzwFzfvA#w}z4&s?125k$
+z;k9@ck7F+(;rWC#!EJ&aQlAUsO5kN-eCFc+_xZi=WJv5A7>*+^EAsvyxdG&6!u0jO
+zJc19G-7Fs~C;PIIM1t`BFf9v`82*=#B<}i=5PYMf?_=cwJyE~IrN*VgBavXzCB7!3
+z7ZF(k|3twZM2)bCh;A>2NdoWj!e<Hmf)`%J@gTBQ6aamZKMMu^^ewo9kmWogm|PQr
+zRECEHeqG?Io*ouB=~OhN(#s-&mRk}aWUIh;d*M46?trRa@QP^X41OeTFg$p$!spLX
+z{AE?s;YI(pz+dvhKNR>OFZ@e^zXlxTSH9`P-0$#8#E)3L68=r#nO=A#RKhaU>Xm>6
+zxCRv)gPltDwD7-#4CVB}Bv5EBWRixbPezCc9}%Ij5yC#P#u|~{3oqpaXgOn4N+pFm
+z1g?JMO{7a;(ILm5urG+Qr&dJV3;pBqBdyrJ>iet|g4D0Vsc{c*LBS-=;LD*95wU^e
+zK_t+t4ZSMx9xn~OBjhwW0u(`NBl?s_pzf`TWEKCfz|CH`FABt}EYS-e$njwEZtSh{
+zM*wG4vw0W<;&EJ1G(t)R!wQihy^=n`C2(HH-J%34zLeu=D_#jdBJd$z_%i}eyA^kk
+zmqY@IUaEUX;2{E6zs1%q1Z@?KQN^zc`~@#O2)&eP=!h4d$Z<z7c}b{9wRAax;X}co
+z;!_3wgBLze;69>cD*b~T4<cP&b>A%T4;jwdpIXP1M+B2Z(YRE6yI}alOVA!cALm8i
+zA?S~I(X$}yu5b3idHer|h&U!9^rG(nB@!@uCGeTRtpZo+zY%i2=#u~wg_R5*JyE}<
+z$U^MFte2&)C+fEpIf_5O3I_FCiYopaaMpS|#Gq9xA_BOo^hEu}qDtRS;OaLPRXkMS
+zW2QQkZlFd)hzRu?iz*&1aP=FDDjq9v^&5*SJ`gxFTsAMw4HbB|+RM29!Ido{E~pVg
+z(sY4e^THPhyhY$@F;)ni1S<Vrtr}V2<3)zhS@`4FAtLl%42J|B;)S0Oc#Ic*PT*!Q
+zT&q(wVfDh}6x>15MTA;{v4SB};E>CoIRfwU(!^4Mw|e1g1b)N|-z@MBjzj;dik=q{
+z$GjL03H*>3{<gqB@xnh7_(Y-VZc%`5IUYoQ=-WG3{a+IdX<nKLMisI~)FTp5H8EJ=
+z*<KnN&G8^|xo-lHKSR(@jDiP`T3~E<5w!ncGR-UELBTLf;A+B~1YY4qzn$Yj<bqei
+z2L-)NWE3MXf8JH`C|{-hs|lPD5w%_kTom{UFFe3c(a=&ad;rITh~8^VNf-FF8yOY-
+zZ;}wyBm}88xkkmkhS3KE-t1NP8wBq3!k-lQRxf;)gGU6B>o;<wsK_N4)_EoTfxue@
+zuGZxjLJkonR`JV%-swdj2m)61j;&r1i6WxK3m+r!W-q)<;2i>2tFjh2YijCOW|d+Q
+zvQXgSE3-oXh+Qlq_-AHSYPj_RSHCi=MlBP#`juG~zfa)mS7ufGeu1lBnN@J4{~#jR
+z1i>~~fp8m^KkEd($P0f|2vR>wE6B;81inmsu2#h#7kEUYYT}fbCm7DwKiSJ}jo2y}
+zt}nk8-!AaW_uYy=3!D!&{^%xnI2qhlflm`Si1>3@#nBkK{?)<YV-Yb?FsOC;AK+}*
+zJtXGy<AorcA@PK*UJ3i*XI?Brv%Fe+n7}Ip4*5#`ry+tRa2@v;*t47eB_vniEvX9r
+zn!rnipqiV4cucjxYXvUyNtO$Ikr(}X1JY+XUFyZKO)#W+m8@Oh*#cJ+cojG+z}>hg
+z%ARaKfg$8WL0{&T@Oj{@qPiSUsv;Ob$bUq{wJo>e7X|Lzb}N2a;2%DBEB>><)eitG
+z(h2!R;OYl}75yU?*DLU#3jTJhAjM{*qQ$<2DoD$1xt^#W09J8dfvX<?R&fKz{ce0Z
+zS>O&5$RqGatj$yg98%-Cxe=k_VI04?v7q9S9KX40R`D2)`;&=Y@&|C-;ZK^qB8+MR
+z!lJ2yECT<;3r`eyw--KG;5}Y=ioh2c(OqxoAE^u#5ldM_pC?V=E4=Uwfj4>KBLv>;
+zh35#|*$3z8j}Z}D`$VwxaV-H)Flq6^^90`Nh2#1Hr|<B>@zW5FAM(OW{CW9ruFDx2
+zd+_BhJi+9M7sGUcAM?V?IPOnu;w#jQn>{l*?nkn%N?83no8xTp-dFz!-h&9%kJVi<
+z)dDUM_}yaRq2l)nyuu5Ah~XMNsqw<w1g`FuJ>cNo4*ebxlICVBwTZ0u3S4cZ(*%wm
+z{P6_T9T0VoC|=;|4v2~u3tZjM_yTg-<5(#oR0DEZbpJmJyh|7;Q4sQ+z*PgaRSX^n
+z1+E&X@h}<ec^fz@m|8V9juP^bLhrb-C=~R>BLt~yLRHl!6osi&T@$K!k-*ip-w+{a
+zj=<I7xJ4A~UV$saG3q~2L~KHYqzNW!KUOoeM=+?v@ijsJzQEPt`%Qs=D{ytui6DR2
+zO&wMM^~3(W0IdB*WAlkcsEf{tf+0iT>Y`H>#C{mg=+#B19>2k0j{`U>fNDR~0^r^t
+z$GO1)ovOKmz#WW1H6SX(zXXG7a8&$zfvW~Y#eMJ@awbQ$A3_ntByiPEsPv-*4!ffC
+zKQ-bG5uq9o6<;iH)qtoaXco9?=~R3daHb)3@|no>L&$pqSO3L9t=j)DiU@V`sU{qa
+zOJPiqI{EApf=UFgPCjwM!k_iPnI_aRLY4Ejz`Mj)pk_3{0VBi`P-m;nB7uB?tFzS)
+zF^^|Yqrlb4r<%ZF;4EQvuvsT2AXf#wI%oXCsK|-L7vCAZLp8CgprIl{HL+?=rvhgg
+zRVNhIFhx*}z|{$b+DIP|xH_Lu<vb~HF`rlfW2-!W6%p!$LKSpE;Oc~;RnUJ6oEa8%
+z-Y`+%SAi2v0BQ0X3##eGe?;RxF#h&u_jbdOa;>mxD(`cg=HLA9SN!i8{<nw!ol7nM
+zjFuYNU)?xlFHBw?t~;!H=Am<NWU1;|u6jO0CGe;-s;3_^$&rbQCxY((=f_gbfrpRz
+zN{QvOCuL5~ot8o1Nl#;6j4$UOs%PPmJcy6MZ#<q%|8~60ku$%XeFwhW-iT;M&%W`V
+zQNDD^qDA)>3~yvYywQwBOMVxwt@}MVi+_ZkrJcQaxxH#`Lu1CYlIpr?C3Q1~m(Oqv
+zFP~P&Bj=YZU#q_@?bcxW@8n>3W9ILm$k*?}wROJ>FULQLDR=x&>C*509nr%Ze=i$I
+z@OR<by5ED-k=*~J<`~{M{C8kT{$04Xj=_^g%$QhISjMzHX+-`VrFRx^Z^j);ooCG`
+znynz2Q|~CtP!yUuqiD)4UY5m4nf>#p&fv@nDF?Gki)IvL9PoYnS6?6YUv=oI6X8^U
+zVjY!FOh54BiRHfRzwsPc^vTnb=FmXu|JiL}>U2l_FGV$fqQ#%x=HKV2aLs3!RjLzZ
+z7kwQ;wS(b51Zh4W5!UpoG81TeRq2RLKD7Ar+d|cIL=|qOt2N>D>CfXrtzxUfDpqw$
+z%om@>g{x<VT_WasrG^H4k!4WBd35K#Xj<`wIVz@8N$gOp;)cWVm*|sUq!_yXtw8%Z
+UarYNy|J9!;h$oa5e`@^y0Q45lP5=M^
+
+delta 22442
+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
+QsM2<o;}~mP?O<j2e+#|NdH?_b
+
+diff --git a/quest3/prebuilt/nosync b/quest3/prebuilt/nosync
+new file mode 100644
+index 0000000000000000000000000000000000000000..77a6829327d6e6acc02f01e8696b9cb0ca3f90bb
+GIT binary patch
+literal 1112
+zcmbtT&ubGw6n?v##w4Yr2ZMseOnWgREKLtmdfJK=4>{PiLT{3$QyWY-u)C2K3K`Fy
+z6p#J^l0&b#swe*d1&?h-Q0hf5wuKVkym`|^Z{mZU@69*gH$UHYmuh!h#{nBI^g;KO
+zGfh;$1D{+@5CWKoF>JHgX0e|k&Wr~jD6x2%r?!|gGFn6Xh9NjL*kzwZActwkP^oy_
+z?$hEcp2gy*Pw#b#&oSlBkkaBk_F1&P<uB>F_Wf%_?PMovEQoYdipMgJWJ|<yqm#&l
+zsEuYTm2m-J--GAn@4GMXI4{3>(7WrXuq?cfH!``&uf_6q0fLjG3vePpg@>qpJ)^>>
+zn4|u~zH{7vn1>%n04tS=!ZR_kczodHd+s9YuCS)4!uR7UJn+iBL;SQ4&vG%qIrKVj
+zPk&A3aw>e6F?u~;?`*L0b1=9hP^jOi1d#0mywQCfC4BdgFa!4qJy<4mVH_7I;ah#i
+zzPYzS*C4)Htr_86EQkkdoha>yTJ5%&tNK-c9++vg>d_<dM8-+89r2i`-0YCPdL6)z
+z+w1kT4t^@PQ}9jRXm4%F2)oH<lE!I$4cGqPz++Iw&GAI5j-YH+4`5s~aNaUa9!=))
+z)10jx<xFe(yl#i}Ni^NF$xK^B(0-3eTc@^uhjnTMfBsAKX5^n`zl9dp|1C=}{=NUJ
+T$lJ9?rF-nJjFOmJzomZzswIB8
+
+literal 0
+HcmV?d00001
+
+diff --git a/quest3/src/nosync.c b/quest3/src/nosync.c
+new file mode 100644
+index 0000000..499661c
+--- /dev/null
++++ b/quest3/src/nosync.c
+@@ -0,0 +1,48 @@
++/* nosync <program> [arguments]: starts the program, and for it and everything it starts fsync, fdatasync, sync, syncfs and msync
++ * return at once without doing anything. For USB drives on which every one of these takes many seconds. btrfs still writes all of
++ * its data every 30 s, each time as one complete state, so a sudden end costs the last seconds and not the file system.
++ * If the kernel refuses the filter, the program is started all the same. No C library: it is static and needs no file. */
++#include <linux/audit.h>
++#include <linux/filter.h>
++#include <linux/seccomp.h>
++#include <stddef.h>
++#include <asm/unistd.h>
++#ifdef __aarch64__
++#define ARCH AUDIT_ARCH_AARCH64
++__asm__(".globl _start\n_start: mov x0, sp\n and sp, x0, #-16\n bl begin\n");
++static long call(long n, long a, long b, long c) {
++	register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c;
++	__asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
++	return x0;
++}
++#else
++#define ARCH AUDIT_ARCH_X86_64
++__asm__(".globl _start\n_start: mov %rsp, %rdi\n and $-16, %rsp\n call begin\n");
++static long call(long n, long a, long b, long c) {
++	long r;
++	__asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
++	return r;
++}
++#endif
++#define SKIP(name, left) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_##name, left, 0)
++static struct sock_filter filter[] = {
++	BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
++	BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH, 0, 6),
++	BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++	SKIP(fsync, 5), SKIP(fdatasync, 4), SKIP(sync, 3), SKIP(syncfs, 2), SKIP(msync, 1),
++	BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++	BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO),   /* error 0: it says that it worked */
++};
++__attribute__((used)) void begin(long *stack) {
++	long count = stack[0];
++	char **arguments = (char **)(stack + 1), **environment = arguments + count + 1;
++	struct sock_fprog program;
++	program.len = sizeof filter / sizeof *filter;
++	program.filter = filter;
++	if (call(__NR_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_SPEC_ALLOW, (long)&program) < 0)
++		call(__NR_write, 2, (long)"nosync: the kernel refuses the filter\n", 38);
++	if (count > 1)
++		call(__NR_execve, (long)arguments[1], (long)(arguments + 1), (long)environment);
++	call(__NR_exit_group, 127, 0, 0);
++	for (;;);
++}
+diff --git a/quest3/src/vr_lens_check.cpp b/quest3/src/vr_lens_check.cpp
+index d3102ad..bdcb88d 100644
+--- a/quest3/src/vr_lens_check.cpp
++++ b/quest3/src/vr_lens_check.cpp
+@@ -31,7 +31,7 @@ int main()
+ 					continue;
+ 				double scale = lens_curve(a * a + b * b);
+ 				DistortionCoordinates_t at = display.ComputeDistortion(eye, i / 96.0f, j / 96.0f);
+-				double u = left + at.rfGreen[0] * (right - left) - a * scale, v = top + at.rfGreen[1] * (bottom - top) - b * scale;
++				double u = left + at.rfGreen[0] * (right - left) - a * scale, v = -bottom + at.rfGreen[1] * (bottom - top) - b * scale;   // the upper edge of a program's picture is "bottom" up
+ 				double off = u * u + v * v;
+ 				worst = off > worst ? off : worst;
+ 				double all[4] = { -a * scale, a * scale, -b * scale, b * scale };
+diff --git a/quest3/steamos-root b/quest3/steamos-root
+index 0327cb7..627c573 100644
+--- a/quest3/steamos-root
++++ b/quest3/steamos-root
+@@ -1,6 +1,6 @@
+ cp /etc/quest3 $NR/etc/quest3
+ echo quest3 > $NR/etc/hostname
+-for name in hardware wear adb flatpak leptonlog; do rm -f $W/multi-user.target.wants/q3s-$name.service; done
++for name in hardware wear adb flatpak; do rm -f $W/multi-user.target.wants/q3s-$name.service; done
+ ln -sf /dev/null $W/etc.mount
+ : > $NR/etc/q3s-nosteam
+ echo 1 > $NR/var/lib/q3s/novr
+@@ -24,6 +24,7 @@ cp /lib/modules/*.ko /lib/modules/quest3.wifi /lib/modules/quest3.tracking $NR/o
+ cp /etc/quest3-wifi $NR/opt/quest3/wifi
+ cp /etc/quest3-wifi-choose $NR/usr/bin/wifi
+ cp /etc/quest3-vr $NR/usr/bin/vr
++[ ! -e /usr/share/q3svr/lens.map ] || { mkdir -p $NR/usr/share/q3svr; cp /usr/share/q3svr/lens.map $NR/usr/share/q3svr/lens.map; }
+ rm -f $NR/var/lib/q3s/vrlevel2
+ printf '[Unit]\nDescription=Quest 3: Wi-Fi, then Steam\nAfter=NetworkManager.service\nWants=NetworkManager.service\n\n[Service]\nExecStart=/opt/quest3/wifi\n' > $W/quest3-wifi.service
+ ln -sf ../quest3-wifi.service $W/multi-user.target.wants/
+@@ -34,3 +35,12 @@ ln -sf ../quest3-tracking.service $W/multi-user.target.wants/
+ cp /etc/quest3-status $NR/opt/quest3/status
+ printf '[Unit]\nDescription=Quest 3: says in the headset and in the log how SteamOS is doing\nDefaultDependencies=no\n\n[Service]\nExecStart=/opt/quest3/status\nRestart=on-failure\n' > $W/quest3-status.service
+ ln -sf ../quest3-status.service $W/sysinit.target.wants/
++
++# Android games: this kernel has dma-heaps instead of ion, and Lepton's container gets only what it is given. Without the heap
++# no picture memory can be shared and every Android program ends in "GL errors!". Init has just made its own edits here.
++LL=$NR/home/steamos/.local/share/Steam/steamapps/common/Lepton/liblepton
++if [ -f $LL/mounting.sh ] && [ -f $LL/properties.sh ]; then
++  grep -q 'q3: dma-heap' $LL/mounting.sh || sed -i '/podman_mount_entry "\/dev\/kgsl-3d0" "\/dev\/kgsl-3d0" rw/a\        if [[ -e /dev/dma_heap/system ]]; then podman_mount_entry "/dev/dma_heap/system" "/dev/dma_heap/system" rw; fi  # q3: dma-heap' $LL/mounting.sh
++  grep -q 'q3: whole frames' $LL/properties.sh || sed -i '/props_echo "ro.hardware.gralloc=minigbm_gbm_mesa"/a\            props_echo "debug.hwui.use_partial_updates=false"; props_echo "debug.hwui.use_buffer_age=false"  # q3: whole frames' $LL/properties.sh
++  log "Quest 3: Android games: $(grep -c 'q3: dma-heap' $LL/mounting.sh) $(grep -c 'q3: whole frames' $LL/properties.sh)"
++fi
+diff --git a/quest3/usb-port b/quest3/usb-port
+new file mode 100644
+index 0000000..d29eb04
+--- /dev/null
++++ b/quest3/usb-port
+@@ -0,0 +1,50 @@
++# The USB port's test: starts the ADSP, which has the charger and the port's power, makes the headset the host and looks for a drive.
++# The drive is only read. Sourced by init when the image has quest3_usbtest=1.
++power_processor() {
++  for name in $(cat /lib/modules/quest3.power); do insmod /lib/modules/$name || echo "$name did not load"; done
++  grep -q adsp /sys/class/remoteproc/remoteproc*/name 2>/dev/null || { echo 3000000.remoteproc-adsp > /sys/bus/platform/drivers_probe; sleep 1; }
++  for unit in /sys/class/remoteproc/remoteproc*; do
++    case $(cat $unit/name) in *adsp*|*lpass*) ;; *) continue;; esac
++    echo "$unit $(cat $unit/name): $(cat $unit/state)"
++    [ "$(cat $unit/state)" = running ] || echo start > $unit/state
++    echo "now: $(cat $unit/state)"
++  done
++  for second in $(seq 40); do [ -n "$(cat /sys/class/power_supply/usb/online 2>/dev/null)" ] && break; sleep 1; done
++  echo "charger answers after $second s"
++}
++port_state() {
++  echo "-- $1, $(cut -d' ' -f1 /proc/uptime) s"
++  for path in /sys/class/typec/port*; do for name in data_role power_role power_operation_mode; do echo "${path##*/} $name $(cat $path/$name 2>&1)"; done; ls $path; done
++  for path in /sys/class/power_supply/*; do echo "== ${path##*/}"; cat $path/uevent; done
++  echo "role: $(cat $role)"
++}
++usb_port() {
++  tell "Starting the power processor" "keep the PC's cable in"
++  power_processor
++  port_state "with the PC"
++  sleep 20
++  port_state "with the PC, 20 s later"
++  tell "Unplug the PC, plug the USB drive in" "you have 2 minutes"
++  echo host > $role
++  disk=
++  for second in $(seq 120); do
++    for path in /sys/block/sd*; do [ -e $path ] && [ "$(cat $path/size)" != 0 ] && disk=${path##*/}; done
++    [ -n "$disk" ] && break
++    case $second in 45|85) [ "$(cat $role)" = host ] || { echo "port said $(cat $role), host again"; echo host > $role; };; esac
++    [ $((second % 30)) = 0 ] && port_state "waiting"
++    sleep 1
++  done
++  port_state "after the wait"
++  if [ -n "$disk" ]; then
++    size=$(($(cat /sys/block/$disk/size) / 1953125))
++    echo "drive $disk: $(cat /sys/block/$disk/device/model), $size GB, read only"
++    speed=$(dd if=/dev/$disk of=/dev/null bs=1M count=512 2>&1 | tail -n 1)
++    echo "speed: $speed"
++    tell "The USB drive works, $size GB" "now plug the PC back in"
++  else
++    tell "No USB drive was found" "now plug the PC back in"
++  fi
++  for path in /sys/bus/usb/devices/*; do [ -e $path/product ] && echo "usb: ${path##*/} $(cat $path/product) speed $(cat $path/speed)"; done
++  for second in $(seq 25); do sleep 1; done
++  echo peripheral > $role
++}
+diff --git a/quest3/usb-root b/quest3/usb-root
+new file mode 100644
+index 0000000..49d7399
+--- /dev/null
++++ b/quest3/usb-root
+@@ -0,0 +1,23 @@
++# SteamOS on a USB drive: the file system gets the whole drive. The kernel's log with systemd's is in /var/log/q3s, the journal stays in memory.
++log "no waiting for the drive (nosync): $(grep Seccomp: /proc/self/status | tr '\t' ' ')"
++log "drive: $(chroot $NR /usr/bin/btrfs filesystem resize max / 2>&1 | tr '\n' ' ')$(df -h $NR | tail -n 1)"
++mkdir -p $NR/etc/systemd/journald.conf.d
++printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=50M\n' > $NR/etc/systemd/journald.conf.d/quest3-usb.conf
++cp /run/rootdisk /run/q3s/disk
++# Without the PC nobody watches the heat: the fan runs from 37 degrees at the battery on, the kernel does the rest.
++cat > $NR/opt/quest3/fan <<'FAN'
++#!/bin/bash
++for fan in /sys/class/thermal/cooling_device*; do case $(<"$fan/type") in *fan*) break;; esac; fan=; done
++[ -n "$fan" ] || { echo "quest3-fan: no fan" > /dev/kmsg; exit 0; }
++top=$(<"$fan/max_state") on=0
++echo "quest3-fan: $(<"$fan/type"), levels 0 to $top" > /dev/kmsg
++while sleep 2; do
++  read -r temp < /sys/class/power_supply/bq27z561-0/temp || continue
++  [ "$temp" -ge 370 ] && on=1
++  [ "$temp" -lt 355 ] && on=0
++  [ $on = 0 ] || echo $((temp >= 390 ? top : (top + 1) / 2)) > "$fan/cur_state"
++done
++FAN
++chmod 755 $NR/opt/quest3/fan
++printf '[Unit]\nDescription=Quest 3: fan\nDefaultDependencies=no\n\n[Service]\nExecStart=/opt/quest3/fan\nRestart=on-failure\n' > $W/quest3-fan.service
++ln -sf ../quest3-fan.service $W/sysinit.target.wants/
+diff --git a/quest3/usb-start b/quest3/usb-start
+new file mode 100644
+index 0000000..804762c
+--- /dev/null
++++ b/quest3/usb-start
+@@ -0,0 +1,33 @@
++# SteamOS from a USB drive. Sourced by init instead of the PC's disk when the image has quest3_usbroot=1.
++. /etc/quest3-usb-port
++signed() { [ "$(dd if=/dev/$1 bs=1 skip=440 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 26202620 ]; }
++usb_disk() {
++  for path in /sys/block/sd*; do
++    case $(readlink -f $path) in *usb*) ;; *) continue;; esac
++    name=${path##*/}
++    [ -b /dev/${name}1 ] && signed $name && { echo $name; return 0; }
++  done
++  return 1
++}
++steamos() {
++  tell "Starting the power chip" "keep the PC's cable in"
++  power_processor
++  [ -e /sys/class/typec/port0 ] || { tell "The USB port has no power control" "Quest OS starts by itself"; return 1; }
++  say "unplug the PC, waiting for the USB drive"
++  tell "Unplug the PC, plug the SteamOS stick in" "SteamOS starts by itself"
++  until disk=$(usb_disk); do sleep 1; done
++  sleep 2
++  disk=$(usb_disk) || { tell "The USB drive went away" "Quest OS starts by itself"; return 1; }
++  kill $timer
++  say "SteamOS's drive: $disk, $(cat /sys/block/$disk/device/model)"
++  ( while :; do cat /dev/kmsg; sleep 1; done ) 2>/dev/null | head -c 400000 | dd of=/dev/$disk bs=4096 seek=256 conv=notrunc 2>/dev/null &
++  echo 1 > /proc/sys/kernel/panic_on_oops
++  echo 268435456 > /proc/sys/vm/dirty_bytes
++  echo 33554432 > /proc/sys/vm/dirty_background_bytes
++  tell "Starting SteamOS from the stick" "leave it in, this takes a few minutes"
++  for file in /lib/modules/*.ko; do grep -qx "${file##*/}" /lib/modules/quest3.wifi /lib/modules/quest3.tracking || rm -f $file; done
++  rm -f /usr/bin/qscreen /bin/qscreen /usr/bin/q3slogo /usr/bin/q3scharge
++  ( while :; do getty -L -n -l /bin/bash 115200 ttyGS0 xterm-256color; sleep 1; done ) &
++  export CONSOLE=$! _Q2P_DONE=1
++  exec /bin/nosync /bin/sh /init.q3s
++}

@@ -1,0 +1,7 @@
+[Unit]
+Description=Quest 3: fan and charging by the battery heat
+[Service]
+TimeoutStopSec=4
+ExecStart=/opt/q3sound/q3cool
+Restart=always
+RestartSec=2
