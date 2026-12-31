@@ -1,5 +1,5 @@
 """python3 -m unittest test_storage (Linux: needs gcc, and MODULE=ufs_qcom.ko for the driver's own test)"""
-import ctypes, hashlib, io, os, pathlib, random, re, struct, subprocess, tempfile, unittest
+import ctypes, os, pathlib, random, re, struct, subprocess, tempfile, unittest
 import storage as S
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -73,35 +73,6 @@ class Storage(unittest.TestCase):
         for image, old in ((ours, full), (stock, stock), (ours, stock[:-1]), (ours, stock[:-64] + bytes(64)), (ours + bytes(S.BOOT_SIZE), stock)):
             with self.assertRaises(ValueError):
                 S.start_image(image, old)
-
-    def test_whole_way(self):
-        """Reserve, map, mark, write and read back a small disk with the real programs, on a file of this PC."""
-        for name in ("q3setup", "q3disk"):
-            subprocess.run(["gcc", "-O1", "-g", "-fsanitize=address,undefined", "-o", self.at / name, HERE.parent / "tools" / f"{name}.c"], check=True)
-        run = lambda *words, **more: subprocess.run([self.at / words[0], *words[1:]], capture_output=True, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}, **more)
-        parts = [(8 * a, 8 * b) for a, b in ((900, 40), (10, 2), (300, 500), (12, 3))]; place = self.at / "map"; place.write_text("".join(f"{a} {b}\n" for a, b in parts))
-        inside, size = self.at / "disk.img", S.room(parts); inside.write_bytes(bytes(sum(b for _, b in parts) * 512))
-        self.assertEqual(run("q3setup", "mark", place, inside).returncode, 0)
-        source = self.at / "source"
-        with open(source, "wb") as file:
-            file.truncate(size); file.write(os.urandom(300000)); file.seek(400 * 4096); file.write(bytes(8192)); file.seek(size - 4096); file.write(os.urandom(4096))
-        out = io.BytesIO()
-        with open(source, "rb") as file:
-            ranges, want = S.stream(file, size, out)
-        said = run("q3setup", "write", place, inside, input=out.getvalue()); self.assertEqual(said.returncode, 0, said.stderr); self.assertTrue(said.stdout.startswith(b"OK "))
-        (self.at / "list").write_text("".join(f"{a} {b}\n" for a, b in ranges)); back = run("q3setup", "read", place, inside, self.at / "list")
-        self.assertEqual(hashlib.sha256(back.stdout).hexdigest(), want)
-        # the storage as the headset's driver sees it: the pieces at their places, compared through the map
-        raw = bytearray(1200 * 4096); here = 0; whole = inside.read_bytes(); seen = b""
-        for a, b in parts:
-            raw[a * 512:(a + b) * 512] = whole[here:here + b * 512]; here += b * 512; seen += bytes(raw[a * 512 + 4096:(a + b) * 512])
-        self.assertEqual(seen, source.read_bytes()); disk = self.at / "raw"; disk.write_bytes(raw)
-        self.assertEqual(run("q3disk", "check", place, disk).returncode, 0)
-        raw[parts[2][0] * 512 + 77] ^= 1; disk.write_bytes(raw); self.assertEqual(run("q3disk", "check", place, disk).returncode, 1)
-        for broken in (out.getvalue()[:-12], out.getvalue()[:-13], out.getvalue()[:5000], S.END.pack(size, 4096) + bytes(4096), S.END.pack(0, 0) + b"", b""):
-            before = inside.read_bytes(); said = run("q3setup", "write", place, inside, input=broken)
-            self.assertTrue(said.returncode != 0 or broken == S.END.pack(0, 0), broken[:20]); self.assertEqual(len(inside.read_bytes()), len(before))
-        self.assertEqual(run("q3disk", "check", place, disk).returncode, 1)
 
 
 if __name__ == "__main__":

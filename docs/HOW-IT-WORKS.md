@@ -4,7 +4,8 @@
 
 The installer reserves one big file, `/data/steamos/disk.img`. Quest OS sees an ordinary file. SteamOS never opens it as a file: it gets a list of the places on the storage where the file's pieces lie, and joins them into one disk.
 
-The first 4096 bytes of every piece hold a marker. If the file was ever deleted or moved, a marker is missing, and SteamOS does not start. The installer writes these markers through Quest OS and reads them back from the bare storage. That also proves that Quest OS does not encrypt this file.
+The first 4096 bytes of every piece hold a marker. If the file was ever deleted or moved, a marker is missing, and SteamOS does not start.
+Quest OS encrypts everything that goes through its file system, and SteamOS does not have that key. So the installer writes SteamOS to the bare storage, at the places of this file. Before that it proves that the places are right: it writes test blocks into the file through Quest OS and looks whether exactly those places change on the bare storage, at the start and the end of every piece. If one does not, it deletes the file and stops. The file is locked against moving before the first bare write.
 
 ## A driver that can only write there
 

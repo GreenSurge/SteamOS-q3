@@ -35,6 +35,7 @@ PARTS = "Image modules.tar.gz q2gl.tar.gz ufs.tar q3disk q3setup picture q3stone
 BUILDS = {"53145330037100520", "53145330044500520"}
 BOOT = (171056, 196608)
 H = "/data/steamos"
+U = "/dev/block/by-name/userdata"
 # boot_a in the headset's partition table: started well, not marked as broken
 MARK = re.compile(r".{64}865300000000000085b3000000000000.{12}[4-7].{3}62006f006f0074005f00610000000000.*")
 AGREE = "I have read the disclaimer"
@@ -115,8 +116,10 @@ class Headset:
                 self.root(f"cat > {target}.new", 600, file)
             for _ in range(20):
                 if self.checksum(f"{target}.new") == want:
-                    self.root(f"mv {target}.new {target}; chmod {mode} {target}; sync")
-                    return
+                    # a copy, not mv: the program that received the file can still have it open, then it cannot be run ("Text file busy")
+                    self.root(f"rm -f {target}; cp {target}.new {target} && rm -f {target}.new; chmod {mode} {target}; sync", 300)
+                    if self.checksum(target) == want:
+                        return
                 time.sleep(1)
         stop(f"{source.name} did not arrive whole.")
 
@@ -246,7 +249,11 @@ def install(options):
     headset.root(f"mkdir -m 700 {H}")
     for name in ("q3setup", "q3disk"):
         headset.send(have / name, f"{H}/{name}", "700")
-    print(headset.step("reserve", size, seconds=300).strip())
+    try:
+        print(headset.step("reserve", size, seconds=300).strip())
+    except SystemExit:
+        headset.step("remove", seconds=300)   # nothing of SteamOS is there yet: the next try can start from the beginning
+        raise
     found = storage.pieces(headset.root(f"cat {H}/disk.map"), int(facts["userdata"][2]))
     if sum(length for _, length in found) * 512 != size or storage.room(found) < 20 << 30:
         stop("the reserved file is not as big as it should be. Run remove.")
@@ -254,7 +261,7 @@ def install(options):
     # 4. SteamOS goes in, and is read back
     print("Sending SteamOS, this takes some minutes ...")
     with open(WORK / "disk.stream", "rb") as file:
-        headset.root(f"{H}/q3setup write {H}/disk.map {H}/disk.img > {H}/written.txt 2>&1", 3600, file)
+        headset.root(f"{H}/q3setup write {H}/disk.map {H}/disk.img {U} > {H}/written.txt 2>&1", 3600, file)
     for _ in range(300):
         said = headset.root(f"cat {H}/written.txt").strip()
         if said:
@@ -265,7 +272,7 @@ def install(options):
     print("Comparing it ...")
     headset.send(pathlib.Path(f"{WORK / 'disk.stream'}.ranges"), f"{H}/disk.ranges")
     want = pathlib.Path(f"{WORK / 'disk.stream'}.sha256").read_text().split()[0]
-    got = headset.root(f"echo 3 > /proc/sys/vm/drop_caches; {H}/q3setup read {H}/disk.map {H}/disk.img {H}/disk.ranges | sha256sum", 1800)[:64]
+    got = headset.root(f"echo 3 > /proc/sys/vm/drop_caches; {H}/q3setup read {H}/disk.map {H}/disk.img {U} {H}/disk.ranges | sha256sum", 1800)[:64]
     if got != want:
         stop("SteamOS in the headset is not the same as on this PC. Run remove, then install again.")
     # 5. the start image, the app and the last checks

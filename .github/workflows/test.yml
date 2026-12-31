@@ -10,6 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: The installer's rules, without a headset
         run: cd installer && python3 -m unittest -v test_storage test_setup
+      - name: Writing SteamOS into an encrypted file system like the headset's
+        run: cd installer && sudo python3 -m unittest -v test_encrypted
       - name: The scripts can be read
         run: for file in questos/*.sh steamos/own-* installer/*.sh kernel/*.sh tools/*.sh; do bash -n "$file" || exit 1; done
       - name: The programs of the headset side build

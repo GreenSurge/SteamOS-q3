@@ -4,7 +4,7 @@ H=/data/steamos; B=/dev/block/by-name/boot_a; U=/dev/block/by-name/userdata
 no() { echo "NO $*"; exit 1; }
 sum() { sha256sum < "$1" | cut -c1-64; }
 part() { d=$(basename $(readlink -f $1)); echo "$d $(cat /sys/class/block/$d/start) $(cat /sys/class/block/$d/size)"; }
-undo() { rm -f /data/steamos/disk.img /data/steamos/disk.map; no "$*"; }
+undo() { chattr -i /data/steamos/disk.img 2>/dev/null; rm -f /data/steamos/disk.img /data/steamos/disk.map; no "$*"; }
 [ "$(id -u)" = 0 ] || no "no root"
 case $1 in
 facts)   # only reads
@@ -26,14 +26,18 @@ facts)   # only reads
   echo "OK";;
 reserve)   # $2: bytes. $H holds q3setup and q3disk already
   [ -e $H/disk.img ] && no "$H/disk.img exists already"
-  [ $(($(df -k /data | tail -n 1 | awk '{ print $4 }') * 1024)) -gt $(($2 + 12000000000)) ] || no "not enough free space"
+  # in awk: this shell only counts to 2^31
+  df -k /data | tail -n 1 | awk -v size="$2" '{ exit !($4 * 1024 > size + 12000000000) }' || no "not enough free space"
   fallocate -l $2 $H/disk.img || undo "the space could not be reserved"
   chmod 600 $H/disk.img; sync
   $H/q3setup map $H/disk.img > $H/disk.map 2> $H/map.txt || { cat $H/map.txt; undo "the reserved file cannot be used"; }
-  $H/q3setup mark $H/disk.map $H/disk.img > $H/map.txt 2>&1 || { cat $H/map.txt; undo "the markers could not be written"; }
+  # Quest OS encrypts what goes through its file system, SteamOS reads the bare storage. So SteamOS is written to the bare storage, at this file's places.
+  # First the proof that they are this file's: test blocks written into the file have to show up exactly there.
+  $H/q3setup prove $H/disk.map $H/disk.img $U > $H/map.txt 2>&1 || { cat $H/map.txt; undo "the file's places on the storage could not be proven. It was deleted again."; }
+  chattr +i $H/disk.img || undo "the file could not be locked against moving"
   sync; echo 3 > /proc/sys/vm/drop_caches
-  # The markers were written through Quest OS's file system. SteamOS reads the bare storage: only if they are readable there too is this storage usable.
-  $H/q3disk check $H/disk.map $U > $H/map.txt 2>&1 || { cat $H/map.txt; undo "Quest OS keeps this file encrypted or somewhere else. It was deleted again."; }
+  $H/q3setup mark $H/disk.map $H/disk.img $U > $H/map.txt 2>&1 || { cat $H/map.txt; undo "the markers could not be written"; }
+  $H/q3disk check $H/disk.map $U > $H/map.txt 2>&1 || { cat $H/map.txt; undo "the markers are not readable. The file was deleted again."; }
   echo "OK $(wc -l < $H/disk.map) pieces";;
 finish)
   $H/q3setup map $H/disk.img 2>/dev/null | cmp -s - $H/disk.map || no "SteamOS's space has moved"
