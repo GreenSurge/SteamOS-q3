@@ -1,3 +1,4 @@
+q3said=$(own_files $NR /etc/q3files.tgz 2>&1); log "$(echo "$q3said" | tail -n 1)"
 echo dm-0 > /run/q3s/disk
 mkdir -p $NR/etc/udev/rules.d
 echo 'SUBSYSTEM=="block", KERNEL=="sd*", ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0"' > $NR/etc/udev/rules.d/01-q3own.rules

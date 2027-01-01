@@ -5,6 +5,8 @@
   python installer/setup.py install    reserves the space in Quest OS and puts SteamOS into it. The startup is not changed yet
   python installer/setup.py try        starts SteamOS once from the PC, only from memory
   python installer/setup.py enable     lets the SteamOS app in Quest OS switch by itself (after "try" worked)
+  python installer/setup.py update     gets the newest version from GitHub and puts it onto the headset. Games, sign-in and settings stay
+  python installer/setup.py undo       puts the start from before the last update back
   python installer/setup.py rescue     gets Quest OS back when the headset does not start any more
   python installer/setup.py remove     deletes SteamOS and gives the space back to Quest OS
 """
@@ -19,18 +21,22 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 
 import build
 import collect
+import online
 import storage
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 WORK = REPO / "work"
+VERSION = (REPO / "VERSION").read_text().strip()
 BASE_URL, BASE_COMMIT = "https://github.com/jrvr-cs/quest3-steamos", "3b9f4b8b139deb9b3a53ba91512f8993ab69ad9c"
 VALVE = "https://steamdeck-images.steamos.cloud/vr"
 BUNDLE = f"{VALVE}/20261217.6101148/deckard-20261217.6101148-0.5.12.raucb"
 STORES = [f"{VALVE}/20261217.6101148/deckard-20261217.6101148-0.5.12.castr", f"{VALVE}/chunks.castr"]
 ROOTFS = "f03ef918f226eb76ad99222542c5321daeceb7dc01e397ed92b0aa97801d3503"
+OLD_DISK = "f03ef918f226eb76 53460a65"   # what versions 0.1 to 0.5 put onto the disk, they did not write it down
 PARTS = "Image modules.tar.gz q2gl.tar.gz ufs.tar q3disk q3setup picture q3stone SteamOS.apk".split()
 BUILDS = {"53145330037100520", "53145330044500520"}
 BOOT = (171056, 196608)
@@ -227,6 +233,29 @@ def parts():
     return folder
 
 
+def disk_id():
+    """What an update cannot change: Valve's SteamOS and the drivers on its disk. Another one needs a new installation."""
+    known = {line.split()[1]: line.split()[0] for line in (REPO / "installer" / "parts.sha256").read_text().splitlines()}
+    return f"{ROOTFS[:16]} {known['modules.tar.gz'][:8]}"
+
+
+def give(headset, have, *more):
+    """The start's files go into the headset, each checked. The start image comes last: until then the old one works."""
+    switch = WORK / "switch.sh"
+    switch.write_bytes(build.plain(REPO / "questos" / "switch.sh"))
+    (WORK / "disk.id").write_text(disk_id() + "\n", newline="\n")
+    for source, target, mode in ((switch, "switch.sh", "700"), (WORK / "disk.id", "disk.id", "600"), (REPO / "VERSION", "version", "600"), *more, (WORK / "start.img", "start.img", "600"), (WORK / "start.sha", "start.sha", "600")):
+        headset.send(source, f"{H}/{target}", mode)
+    headset.step("finish", seconds=300)
+    subprocess.run([headset.adb, "-s", headset.serial, "install", "-r", str(have / "SteamOS.apk")], check=True)
+
+
+def start_files(have, stock, found, facts):
+    image = WORK / "start.img"
+    image.write_bytes(build.start_image(base(), have, stock, found, (int(facts["userdata"][1]), int(facts["userdata"][2])), BOOT))
+    (WORK / "start.sha").write_text(hashlib.sha256(image.read_bytes()).hexdigest() + "\n", newline="\n")
+
+
 def check(_):
     headset = Headset().one()
     facts = looked(headset)
@@ -306,17 +335,114 @@ def install(options):
     if got != want:
         stop("SteamOS in the headset is not the same as on this PC. Run remove, then install again.")
     # 5. the start image, the app and the last checks
-    image = WORK / "start.img"
-    image.write_bytes(build.start_image(base(), have, stock.read_bytes(), found, (int(facts["userdata"][1]), int(facts["userdata"][2])), BOOT))
-    (WORK / "start.sha").write_text(hashlib.sha256(image.read_bytes()).hexdigest() + "\n", newline="\n")
-    switch = WORK / "switch.sh"
-    switch.write_bytes(build.plain(REPO / "questos" / "switch.sh"))
-    for source, target, mode in ((image, "start.img", "600"), (WORK / "start.sha", "start.sha", "600"), (stock, "questos.img", "600"), (backup / "boot_a.sha256", "questos.sha", "600"), (switch, "switch.sh", "700")):
-        headset.send(source, f"{H}/{target}", mode)
-    headset.step("finish", seconds=300)
-    subprocess.run([headset.adb, "-s", headset.serial, "install", "-r", str(have / "SteamOS.apk")], check=True)
+    start_files(have, stock.read_bytes(), found, facts)
+    give(headset, have, (stock, "questos.img", "600"), (backup / "boot_a.sha256", "questos.sha", "600"))
     state(installed=True, tried=False)
     print("SteamOS is in the headset. Next: try")
+
+
+def installed(headset):
+    """SteamOS is there and can be started: what Quest OS says about this headset."""
+    facts = looked(headset)
+    if facts["there"] != ["yes"]:
+        stop("SteamOS is not on this headset. Run prepare and install.")
+    said = headset.root(f"sh {H}/switch.sh check", 120)
+    if "OK " not in said:
+        stop(said.strip())
+    return facts
+
+
+def renew():
+    """This program's own files from the newest release. True: they were replaced, the new program has to go on."""
+    print(f"This installer: {VERSION}")
+    try:
+        release = online.newest()
+    except (OSError, ValueError, KeyError) as problem:
+        print(f"GitHub could not be asked ({problem}). Going on with {VERSION}.")
+        return False
+    print(f"Newest on GitHub: {release['version']}")
+    if online.number(release["version"]) <= online.number(VERSION):
+        return False
+    name = f"SteamOS-q3-update-{release['version']}.zip"
+    if name not in release["files"]:
+        stop(f"{release['version']} has no file for updates, see its notes: https://github.com/GreenSurge/SteamOS-q3/releases")
+    print(f"\n{release['notes'].strip()}\n\nThis downloads {release['files'][name][2] // 1024} KB and replaces this installer's files. Your copies are kept in {WORK}.")
+    ask("download")
+    new = online.unpack(online.download(release["files"][name], WORK / name), WORK / "new")
+    count = online.replace(new, REPO, WORK / f"installer-{VERSION}")
+    shutil.rmtree(new)
+    print(f"{count} files of the installer are new.\n")
+    return True
+
+
+def parts_for(version):
+    """The parts are big and seldom change: only downloaded when one is missing or another one is needed."""
+    folder, known = WORK / "parts", {line.split()[1]: line.split()[0] for line in (REPO / "installer" / "parts.sha256").read_text().splitlines()}
+    right = lambda name: (folder / name).is_file() and hashlib.sha256((folder / name).read_bytes()).hexdigest() == known[name]
+    if not all(right(name) for name in PARTS):
+        release, name = online.newest(), f"SteamOS-q3-parts-{version}.zip"
+        if release["version"] != version or name not in release["files"]:
+            return parts()   # says what is missing
+        print(f"Downloading this version's parts ({release['files'][name][2] >> 20} MB) ...")
+        folder.mkdir(exist_ok=True)
+        with zipfile.ZipFile(online.download(release["files"][name], WORK / name)) as packed:
+            for part in PARTS:
+                (folder / part).write_bytes(packed.read(part))
+    return parts()
+
+
+def update(options):
+    WORK.mkdir(exist_ok=True)
+    if not options.here and renew():
+        raise SystemExit(subprocess.run([sys.executable, str(REPO / "installer" / "setup.py"), "update", "--here"]).returncode)
+    headset = Headset().one()
+    facts = installed(headset)
+    print(f"On the headset: {headset.root(f'cat {H}/version 2>/dev/null').strip() or '0.5 or older'}. This installer: {VERSION}")
+    there = headset.root(f"cat {H}/disk.id 2>/dev/null").strip() or OLD_DISK
+    if there != disk_id():
+        stop("this version brings another SteamOS or other drivers, an update cannot change those. It needs a new installation: remove (this deletes games and saves), prepare, install.")
+    have, folder = parts_for(VERSION), base()
+    if state().get("serial") != hashlib.sha256(headset.serial.encode()).hexdigest() or not (WORK / "collected.json").is_file() or not (folder / "quest3" / "firmware").is_dir():
+        print("Copying what SteamOS's start needs from your headset (this only reads) ...")
+        collect.collect(folder, headset.adb, headset.serial, WORK)
+        state(serial=hashlib.sha256(headset.serial.encode()).hexdigest())
+    backup = WORK / "backup"
+    backup.mkdir(exist_ok=True)
+    stock = backup / "boot_a.img"
+    if not stock.is_file() or hashlib.sha256(stock.read_bytes()).hexdigest() != facts["boot_sum"][0]:
+        if stock.is_file():
+            stock.rename(backup / time.strftime("boot_a-%Y%m%d-%H%M%S.img"))
+        headset.pull(f"{H}/questos.img", stock)
+        if hashlib.sha256(stock.read_bytes()).hexdigest() != facts["boot_sum"][0]:
+            stop("the copy of boot_a is not the same as in the headset.")
+        (backup / "boot_a.sha256").write_text(facts["boot_sum"][0] + "\n", newline="\n")
+    found = storage.pieces(headset.root(f"cat {H}/disk.map"), int(facts["userdata"][2]))
+    start_files(have, stock.read_bytes(), found, facts)
+    if headset.root(f"cat {H}/start.sha").strip() == (WORK / "start.sha").read_text().strip():
+        state(installed=True)
+        print("This headset has this version already.")
+        return
+    print("\nThis replaces SteamOS's start in Quest OS's storage. The next start of SteamOS then replaces our small files on its disk.\n"
+          "Games, saves, the Steam sign-in and Wi-Fi stay. The old start is kept (undo). The app is switched off until the new start has worked once.")
+    ask("update")
+    headset.step("keep", seconds=300)
+    state(installed=True, tried=False)
+    give(headset, have)
+    print("Updated. Next: try, then enable")
+
+
+def undo(_):
+    headset = Headset().one()
+    installed(headset)
+    print("This puts the start from before the last update back. The small files on SteamOS's disk: run q3undo in SteamOS's terminal first.")
+    ask("undo")
+    headset.step("unkeep", seconds=300)
+    WORK.mkdir(exist_ok=True)
+    headset.pull(f"{H}/start.img", WORK / "start.img")
+    if hashlib.sha256((WORK / "start.img").read_bytes()).hexdigest() != headset.root(f"cat {H}/start.sha").strip():
+        stop("the start on this PC is not the same as in the headset. Run undo's next step, try, only after this works.")
+    state(installed=True, tried=False, serial=hashlib.sha256(headset.serial.encode()).hexdigest())
+    print("The old start is back. Next: try, then enable")
 
 
 def bootloader(headset):
@@ -420,13 +546,14 @@ def remove(_):
 
 def main():
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    options.add_argument("step", choices="check prepare install try enable rescue remove".split())
+    options.add_argument("step", choices="check prepare install try enable update undo rescue remove".split())
     options.add_argument("--size", type=int, default=100, help="GB for SteamOS with its games (install), at least 40")
+    options.add_argument("--here", action="store_true", help="update: with this version, without asking GitHub")
     chosen = options.parse_args()
     if chosen.size < 40:
         stop("SteamOS needs at least 40 GB.")
     try:
-        {"check": check, "prepare": prepare, "install": install, "try": try_out, "enable": enable, "rescue": rescue, "remove": remove}[chosen.step](chosen)
+        {"check": check, "prepare": prepare, "install": install, "try": try_out, "enable": enable, "update": update, "undo": undo, "rescue": rescue, "remove": remove}[chosen.step](chosen)
     except KeyboardInterrupt:
         stop("by you.")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as error:

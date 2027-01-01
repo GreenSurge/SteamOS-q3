@@ -1,4 +1,5 @@
 """Puts the start image and the files for SteamOS's disk together. Only works on the PC."""
+import gzip
 import hashlib
 import io
 import pathlib
@@ -15,6 +16,9 @@ machine_dlkm""".split()
 SERVICES = "q3sound q3still q3cool q3bt q3vrstart q3-loading q3-background q3-first".split()
 # sleepstandby: sleep is allowed. defaults435: made already. stillsleep: by itself after so many seconds of lying still
 SETTINGS = {"var/lib/q3s/vrhz": "72\n", "var/lib/q3s/photonms": "32\n", "var/lib/q3s/defaults435": "", "var/lib/q3s/sleepstandby": "", "var/lib/q3s/stillsleep": "300\n", "var/lib/quest3/loud": "1.0 0.2\n"}
+PICTURES = ("opt/q3look/background.png", "opt/q3look/loading.q2a")   # too big for the start image: an update leaves them alone
+TRACKING = {"island-inner.sh": "quest3s/island-inner.sh", "q2logd.py": "image/src/island/q2logd.py", "q2ctlinput.py": "image/src/island/q2ctlinput.py", "q2metapose": "quest3/prebuilt/tracking/q2metapose",
+            "q2/libq2island.so": "quest3/prebuilt/tracking/libq2island.so", "q2/q2islandhost": "quest3/prebuilt/tracking/q2islandhost", "q2/q2haptics": "image/prebuilt/island/q2haptics"}
 EDITS = (   # (file, before, after): the dual boot's changes to the base's start script
     ("init.q3s", b"in nbd*) R=$(getarg q3s_rootdev)", b"in nbd*|dm-*) R=$(getarg q3s_rootdev)"),
     ("init.q3s", b"\ninstall_userdata() {\n", b"\ninstall_userdata() {\n  log 'INSTALL: not in this image'; return 1\n"),
@@ -35,6 +39,45 @@ def plain(path):
     return path.read_bytes().replace(b"\r\n", b"\n")
 
 
+def our_files():
+    """Our own files for SteamOS's disk: [(name, data, mode)]"""
+    ours = REPO / "steamos" / "files"
+    for path in sorted(ours.rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            text = b"\0" not in data[:4096] and path.suffix not in (".png", ".q2a")
+            yield path.relative_to(ours).as_posix(), data.replace(b"\r\n", b"\n") if text else data, 0o755 if data[:2] == b"#!" else 0o644
+
+
+def small_files(base, parts):
+    """What an update brings onto SteamOS's disk, packed for the start image. steamos/own-files unpacks it. Nothing of Meta or Valve is in it."""
+    held = io.BytesIO()
+    with gzip.GzipFile(fileobj=held, mode="wb", compresslevel=9, mtime=0) as packed, tarfile.open(fileobj=packed, mode="w", format=tarfile.GNU_FORMAT) as archive:
+        def put(name, data, mode=0o644, link=None):
+            item = tarfile.TarInfo(name)
+            item.mode = mode
+            if link:
+                item.type, item.linkname = tarfile.SYMTYPE, link
+            else:
+                item.size = len(data)
+            archive.addfile(item, None if link else io.BytesIO(data))
+        for folder in ("files", "settings"):
+            item = tarfile.TarInfo(folder)
+            item.type, item.mode = tarfile.DIRTYPE, 0o755
+            archive.addfile(item)
+        for name, data, mode in our_files():
+            if name not in PICTURES:
+                put(f"files/{name}", data, mode)
+        for name in SERVICES:
+            put(f"files/etc/systemd/system/multi-user.target.wants/{name}.service", b"", link=f"../{name}.service")
+        put("files/opt/q3sound/android/vendor/bin/q3stone", (parts / "q3stone").read_bytes(), 0o755)
+        for name, source in TRACKING.items():
+            put(f"files/opt/q3s/meta/{name}", plain(base / source) if source.endswith((".py", ".sh")) else (base / source).read_bytes(), 0o755)
+        for name, text in SETTINGS.items():
+            put(f"settings/{name}", text.encode())
+    return held.getvalue()
+
+
 def start_image(base, parts, stock, found, userdata, boot):
     """The whole boot_a with SteamOS's start. stock: this headset's own boot_a, found: the pieces of its reserved file."""
     sys.path[:0] = [str(base / "quest3"), str(base / "quest3s")]
@@ -46,7 +89,7 @@ def start_image(base, parts, stock, found, userdata, boot):
         root, mode = files["etc/q3s"]
         if not root.endswith(b"\n" + tail):
             raise ValueError("the base's start files have changed")
-        files["etc/q3s"] = root[:-len(tail)] + plain(REPO / "steamos" / "own-root"), mode
+        files["etc/q3s"] = root[:-len(tail)] + plain(REPO / "steamos" / "own-files") + plain(REPO / "steamos" / "own-root"), mode
         files["etc/steamos-start"] = plain(REPO / "steamos" / "own-start"), 0o100644
         for name, before, after in EDITS:
             data, mode = files[name]
@@ -69,7 +112,8 @@ def start_image(base, parts, stock, found, userdata, boot):
         text = "".join(f"{start} {length}\n" for start, length in found).encode()
         extra = image.graphics(base / "quest3" / "firmware")
         extra += [("lib/modules/own", b"", 0o40755), ("bin/q3disk", (parts / "q3disk").read_bytes(), 0o100755), ("etc/q3disk.map", text, 0o100644),
-                  ("etc/q3boot.sha", hashlib.sha256(stock).hexdigest().encode() + b"\n", 0o100644), ("etc/q3disk.place", b"%d %d\n" % userdata, 0o100644)]
+                  ("etc/q3boot.sha", hashlib.sha256(stock).hexdigest().encode() + b"\n", 0o100644), ("etc/q3disk.place", b"%d %d\n" % userdata, 0o100644),
+                  ("etc/q3files.tgz", small_files(base, parts), 0o100644)]
         with tarfile.open(parts / "ufs.tar") as archive:
             for item in archive:
                 if item.isfile():
@@ -124,12 +168,8 @@ def payload(out, parts, sound, stock, version):
             else:
                 item.size = len(data)
                 archive.addfile(item, io.BytesIO(data))
-        ours = REPO / "steamos" / "files"
-        for path in sorted(ours.rglob("*")):
-            if path.is_file():
-                data = path.read_bytes()
-                text = b"\0" not in data[:4096] and path.suffix not in (".png", ".q2a")
-                put(path.relative_to(ours).as_posix(), data.replace(b"\r\n", b"\n") if text else data, 0o755 if data[:2] == b"#!" else 0o644)
+        for name, data, mode in our_files():
+            put(name, data, mode)
         for name in SERVICES:
             put(f"etc/systemd/system/multi-user.target.wants/{name}.service", b"", link=f"../{name}.service")
         for name, text in SETTINGS.items():

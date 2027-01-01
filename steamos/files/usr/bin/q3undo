@@ -1,0 +1,9 @@
+#!/bin/bash
+# q3undo: SteamOS's small files as they were before the last update. Afterwards: "python installer/setup.py undo" on the PC puts the old start back too.
+set -e
+at=${ROOT:-}/var/lib/quest3; [ "$(id -u)" = 0 ] || { echo "Run it as root, in the terminal."; exit 1; }
+last=$(cat $at/before/last 2>/dev/null) && [ -d "$at/before/$last/files" ] || { echo "There is no update to undo."; exit 1; }
+cd "$at/before/$last/files"
+find . ! -type d | while read -r file; do cp -a "$file" "${ROOT:-}/$file.q3new"; mv -f "${ROOT:-}/$file.q3new" "${ROOT:-}/$file"; echo "back: ${file#.}"; done
+[ ! -f ../added ] || while read -r name; do case $name in usr/bin/q3undo) ;; *) rm -f "${ROOT:-}/$name"; echo "removed: /$name";; esac; done < ../added
+sync; echo "Done. Now restart, and run on the PC: python installer/setup.py undo"

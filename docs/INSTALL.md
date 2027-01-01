@@ -49,6 +49,16 @@ If the picture looks bent, measure your lenses: [LENS.md](LENS.md).
 - **Sleep:** lay it down. It sleeps after 5 minutes of lying still and wakes when you pick it up.
 - **The terminal:** hold both volume buttons for 2 seconds, the same hides it. With a keyboard: Ctrl+Alt+T.
 
+## Updating
+
+`python installer/setup.py update` with the headset in Quest OS and plugged in, then `try` and `enable` again. It asks GitHub for the newest version, shows what is new, and downloads it after you agree, about 7 MB.
+
+- **Stays:** SteamOS, games, saves, the Steam sign-in, Wi-Fi, measured lenses, and settings you changed.
+- **Changes:** this installer, SteamOS's start image, and our own small files on SteamOS's disk. Those are replaced at the next start of SteamOS.
+- **From 0.5 or older:** these have no `update` yet. Download this repository once more, copy your old `work` folder into it, then run `update`. Without the old `work` folder it works too, it then copies what it needs from the headset and downloads the parts again.
+- **Back to the version before:** run `q3undo` in SteamOS's terminal, restart, then `python installer/setup.py undo`, `try` and `enable`.
+- When a version brings another SteamOS or other drivers, `update` says so and stops. Only then a new installation is needed.
+
 ## Getting rid of it
 
 `python installer/setup.py remove` in Quest OS. SteamOS with all its games and saves is deleted, Quest OS stays as it is.

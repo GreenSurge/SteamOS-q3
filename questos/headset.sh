@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Quest OS, root. The installer's steps on the headset. Only "reserve", "finish" and "remove" change anything, and only in /data/steamos.
+# Quest OS, root. The installer's steps on the headset. Only "reserve", "finish", "keep", "unkeep" and "remove" change anything, and only in /data/steamos.
 H=/data/steamos; B=/dev/block/by-name/boot_a; U=/dev/block/by-name/userdata
 no() { echo "NO $*"; exit 1; }
 sum() { sha256sum < "$1" | cut -c1-64; }
@@ -45,11 +45,22 @@ finish)
   chmod 600 $H/disk.img $H/disk.map $H/start.img $H/start.sha $H/questos.img $H/questos.sha; chmod 700 $H/q3disk $H/q3setup $H/switch.sh
   chattr +i $H/disk.img || no "the file could not be locked against moving"
   sync; echo "OK";;
+keep)   # before an update: the start that works now is kept, the app is switched off until the new one has worked
+  [ "$(sum $H/start.img)" = "$(cat $H/start.sha)" ] || no "SteamOS's start is damaged"
+  rm -rf /data/steamos/before.new; mkdir -m 700 $H/before.new && cp $H/start.img $H/start.sha $H/before.new/ || no "no space for a copy"
+  sync; [ "$(sum $H/before.new/start.img)" = "$(cat $H/start.sha)" ] || no "the copy is not right"
+  rm -rf /data/steamos/before; mv $H/before.new $H/before && rm -f $H/armed; sync; echo "OK";;
+unkeep)
+  [ -e $H/before/start.img ] && [ "$(sum $H/before/start.img)" = "$(cat $H/before/start.sha)" ] || no "there is no start from before an update"
+  rm -f $H/armed; for f in start.img start.sha; do cp $H/before/$f $H/$f.new && mv $H/$f.new $H/$f || no "$f could not be put back"; done
+  sync; [ "$(sum $H/start.img)" = "$(cat $H/start.sha)" ] || no "the old start did not arrive whole"
+  echo "OK";;
 remove)
   [ "$(dd if=$B bs=4096 count=1 2>/dev/null | grep -c q3s_rootdev=dm-0)" = 0 ] || no "boot_a still holds SteamOS's start. Run the rescue first."
   chattr -i /data/steamos/disk.img 2>/dev/null
   rm -f /data/steamos/armed /data/steamos/start.img /data/steamos/start.sha /data/steamos/questos.img /data/steamos/questos.sha /data/steamos/disk.map \
-    /data/steamos/disk.img /data/steamos/map.txt /data/steamos/written.txt /data/steamos/disk.ranges /data/steamos/q3disk /data/steamos/q3setup /data/steamos/switch.sh /data/steamos/headset.sh
+    /data/steamos/disk.img /data/steamos/map.txt /data/steamos/written.txt /data/steamos/disk.ranges /data/steamos/q3disk /data/steamos/q3setup /data/steamos/switch.sh /data/steamos/headset.sh /data/steamos/disk.id /data/steamos/version
+  rm -rf /data/steamos/before /data/steamos/before.new
   rmdir /data/steamos 2>/dev/null; sync; [ ! -e /data/steamos/disk.img ] || no "it could not be deleted"
   echo "OK $(ls $H 2>/dev/null | wc -l) other files left in $H";;
 *) no "unknown step";;

@@ -1,0 +1,31 @@
+# An update without a new installation: the start image carries the small files of its version (build.py small_files), this puts them onto SteamOS's disk.
+# Only once per version. Games, Steam's sign-in and the settings stay. What it replaces is kept in /var/lib/quest3/before, q3undo brings that back.
+own_files() {   # $1: SteamOS's root, $2: the packed files
+  at=$1/var/lib/quest3 new=$(sha256sum < $2 | cut -c1-64)
+  [ "$(cat $at/files.sha 2>/dev/null)" = "$new" ] && { echo "files: up to date"; return 0; }
+  from=$at/files.new kept=$at/before/$new
+  rm -rf $from; mkdir -p $from $kept/files
+  tar -xzf $2 -C $from || { echo "files: NOT updated, they cannot be unpacked"; rm -rf $from; return 1; }
+  find $from/files ! -type d > $at/files.list; count=0
+  while read -r file; do
+    name=${file#$from/files/}; to=$1/$name
+    if [ -h $file ]; then [ -h "$to" ] && [ "$(readlink $file)" = "$(readlink "$to")" ] && continue
+    elif [ -f "$to" ] && [ ! -h "$to" ] && cmp -s $file "$to"; then
+      [ -x $file ] && run=1 || run=0; [ -x "$to" ] && was=1 || was=0; [ $run = $was ] && continue
+    fi
+    if [ -e "$to" -o -h "$to" ]; then
+      [ -e "$kept/files/$name" -o -h "$kept/files/$name" ] || { mkdir -p "$kept/files/${name%/*}"; cp -a "$to" "$kept/files/$name.new" && mv "$kept/files/$name.new" "$kept/files/$name" || return 1; }
+    else echo "$name" >> $kept/added; fi
+    mkdir -p "${to%/*}"; cp -a $file "$to.q3new" && mv -f "$to.q3new" "$to" || { echo "files: NOT updated, $name cannot be written"; return 1; }
+    count=$((count + 1))
+  done < $at/files.list
+  # a setting is given once. Changed or removed later, it stays that way
+  for file in $(cd $from/settings && find . -type f); do
+    name=${file#./}; grep -qxF "$name" $at/settings.given 2>/dev/null && continue
+    [ -e $1/$name -o -e $1/$name.off ] || { mkdir -p $1/${name%/*}; cp $from/settings/$name $1/$name; echo "$name" >> $kept/added; }
+    echo "$name" >> $at/settings.given
+  done
+  echo "$new" > $at/before/last; sync
+  echo "$new" > $at/files.sha; rm -rf $from $at/files.list; sync
+  echo "files: $count updated"
+}

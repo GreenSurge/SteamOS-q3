@@ -38,4 +38,7 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | The left screen is black after sleep | Fixed in 0.5. Before that: restart, and leave automatic sleep off |
 | A game such as Beat Saber is upside down | Fixed in 0.5: SteamVR did not know a room |
 | The picture sticks to your head, the controllers do nothing | Head tracking is not running. `cat /run/quest3-tracking` in the terminal should say `ready` |
+| The controllers move, but the buttons of one or both do nothing | Fixed in 0.6: some Touch Plus controllers call themselves by another type |
+| The PC shows a new Ethernet adapter without an address | That is the cable to the headset. It only carries SteamOS's desktop to the PC (`setup.py try`), there is no internet on it |
+| A USB network adapter in the headset does nothing | Not supported: the USB port only works towards a PC. Use Wi-Fi |
 | It restarts by itself while playing | The battery reached 45 °C. Let it cool down, use 72 Hz, take the charger off |
