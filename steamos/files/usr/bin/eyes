@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+"""eyes: sends what the screens show to the PC over the cable, as JPEG (port 10813). Only reads.
+The PC sends one byte per picture: l, r or b (left eye, right eye, both). Every second row is sent. m asks for this headset's lens table."""
+import ctypes as C,fcntl,os,socket,struct,time
+os.nice(5)
+L=C.CDLL("libc.so.6",use_errno=True); L.mmap.restype=C.c_void_p; L.mmap.argtypes=[C.c_void_p,C.c_size_t,C.c_int,C.c_int,C.c_int,C.c_long]; L.munmap.argtypes=[C.c_void_p,C.c_size_t]
+J=C.CDLL("libturbojpeg.so.0"); J.tjInitCompress.restype=C.c_void_p; J.tjBufSize.restype=C.c_ulong
+J.tjCompress2.argtypes=[C.c_void_p,C.c_void_p,C.c_int,C.c_int,C.c_int,C.c_int,C.c_void_p,C.c_void_p,C.c_int,C.c_int,C.c_int]
+f=os.open("/dev/dri/card0",os.O_RDWR|os.O_CLOEXEC)
+def io(n,b): fcntl.ioctl(f,n,b,True); return b
+io(0x4010640d,bytearray(struct.pack("<QQ",2,1)))
+def planes():
+    n=struct.unpack_from("<I",io(0xC01064B5,bytearray(16)),8)[0]; a=(C.c_uint32*n)(); io(0xC01064B5,bytearray(struct.pack("<QII",C.addressof(a),n,0))); return list(a)
+def shown(p): return struct.unpack_from("<4I",io(0xC02064B6,bytearray(struct.pack("<8I",p,0,0,0,0,0,0,0))))[2]
+class Frames:
+    def __init__(s): s.maps={}; s.plane=None; s.since=0
+    def drop(s):
+        for a,z,*_ in s.maps.values(): L.munmap(a,z)
+        s.maps={}; s.since=time.monotonic()
+    def now(s):
+        if time.monotonic()-s.since>5: s.drop()          # numbers of pictures are used again when SteamVR restarts
+        fb=shown(s.plane) if s.plane else 0
+        if not fb:
+            s.drop(); s.plane=next((p for p in planes() if shown(p)),None)
+            fb=shown(s.plane) if s.plane else 0
+            if not fb: return None
+        if fb not in s.maps:
+            d=io(0xC06864CE,bytearray(struct.pack("<I",fb)+bytes(100))); w,h=struct.unpack_from("<2I",d,4); hd=struct.unpack_from("<4I",d,20); pitch=struct.unpack_from("<I",d,36)[0]
+            fd=struct.unpack_from("<i",io(0xC00C642D,bytearray(struct.pack("<IIi",hd[0],os.O_CLOEXEC,-1))),8)[0]; z=os.lseek(fd,0,2)
+            a=L.mmap(None,z,1,1,fd,0); os.close(fd)
+            for x in {x for x in hd if x}: io(0x40086409,bytearray(struct.pack("<II",x,0)))
+            if a in(None,2**64-1): return None
+            s.maps[fb]=(a,z,w,h,pitch)
+        return s.maps[fb]
+def serve(c):
+    fr=Frames(); e=J.tjInitCompress(); size=J.tjBufSize(4128,1104,1); out=C.create_string_buffer(size); t=0
+    while 1:
+        k=c.recv(1)
+        if not k: break
+        if k==b"m":
+            p=next((p for p in ("/var/lib/q3s/lens.map","/var/lib/q2/lens.map","/usr/share/q3svr/lens.map") if os.path.isfile(p)),None); d=open(p,"rb").read() if p else b""
+            c.sendall(struct.pack(">IHH",len(d),0,0)+d); continue
+        wait=t+1/30-time.monotonic(); time.sleep(max(0,wait)); t=max(t+1/30,time.monotonic()-1/30)
+        m=fr.now()
+        if not m: c.sendall(struct.pack(">IHH",0,0,0)); time.sleep(.2); continue
+        a,z,w,h,p=m; half=w//2; x,n=(0,w) if k==b"b" else (half,half) if k==b"l" else (0,half)
+        o,l=C.c_void_p(C.addressof(out)),C.c_ulong(size)
+        if J.tjCompress2(e,a+x*4,n,p*2,h//2,3,C.byref(o),C.byref(l),1,85,1024): raise OSError("no JPEG")
+        c.sendall(struct.pack(">IHH",l.value,w,h)+C.string_at(out,l.value))
+    fr.drop()
+s=socket.socket(socket.AF_INET6,socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.setsockopt(socket.SOL_SOCKET,25,b"usb0\0"); s.bind(("::",10813)); s.listen(1)
+while 1:
+    c,_=s.accept(); c.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+    try: serve(c)
+    except OSError as x: print("ended:",x,flush=True)
+    c.close()

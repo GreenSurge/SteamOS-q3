@@ -1,0 +1,12 @@
+#!/usr/bin/python3
+# Sends what the speakers play over the cable to the PC's window (port 10816, 48 kHz, stereo, 16 bit). Only while a window is open.
+import socket, subprocess
+ME = dict(user=1000, group=1000, extra_groups=[], env={"XDG_RUNTIME_DIR": "/run/user/1000", "PATH": "/usr/bin"})
+s = socket.socket(socket.AF_INET6); s.setsockopt(1, 2, 1); s.setsockopt(socket.SOL_SOCKET, 25, b"usb0\0"); s.bind(("::", 10816)); s.listen(1)
+while True:
+    c, _ = s.accept(); c.setsockopt(6, 1, 1); c.settimeout(5)
+    p = subprocess.Popen(["pw-record", "-P", "{ stream.capture.sink=true node.latency=960/48000 }", "--target", "q3s_speakers", "--rate", "48000", "--channels", "2", "--format", "s16", "--raw", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **ME)
+    try:
+        while d := p.stdout.read1(3840): c.sendall(d)
+    except OSError: pass
+    p.terminate(); p.wait(); c.close()

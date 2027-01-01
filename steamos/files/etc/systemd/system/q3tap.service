@@ -1,0 +1,10 @@
+[Unit]
+Description=Quest 3: sound for the window on the PC
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/opt/q3sound/q3tap
+Restart=always
+RestartSec=3
+TimeoutStopSec=4
+[Install]
+WantedBy=multi-user.target

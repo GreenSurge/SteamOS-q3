@@ -1,0 +1,10 @@
+[Unit]
+Description=Quest 3: sends what the screens show to the PC over the cable
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/usr/bin/eyes
+Restart=always
+RestartSec=3
+CPUWeight=30
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,7 @@ Please give both a star. The installer downloads the second one and adds the cha
 | **Sound and Bluetooth** | The headset's speakers, and the Bluetooth radio |
 | **Lens correction** | A way to measure your own headset's lenses ([docs/LENS.md](docs/LENS.md)), and a fix for the picture stretching when you look up or down |
 | **Cooling** | The fan and charging follow the battery's heat |
+| **The headset's view on your PC** | `python installer/setup.py view` opens a window with what you see in the headset, and its sound ([how](docs/INSTALL.md#every-day)) |
 | **Looks** | A loading ring, a night sky instead of the grid, straight into SteamVR, and a hidden terminal (hold both volume buttons for 2 seconds) |
 
 ## What works
