@@ -38,6 +38,8 @@ Keep the cable in. `setup.py try` opens a window on your PC that shows SteamOS's
 3. Steam starts by itself. The first time takes some minutes. Then sign in.
 4. Restart the headset: Quest OS comes back.
 
+**The window on the PC stays black?** Then the PC blocks the cable's network (IPv6 switched off on that adapter, a VPN, a firewall). Use the other way: `python installer/setup.py terminal` in a second command line opens SteamOS's terminal over the same cable. Type `wifi`. For Steam's sign-in, scan its QR code with the Steam app on your phone.
+
 SteamOS goes straight into SteamVR from the next start on.
 
 If the picture looks bent, measure your lenses: [LENS.md](LENS.md).

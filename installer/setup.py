@@ -5,6 +5,7 @@
   python installer/setup.py install    reserves the space in Quest OS and puts SteamOS into it. The startup is not changed yet
   python installer/setup.py try        starts SteamOS once from the PC, only from memory
   python installer/setup.py enable     lets the SteamOS app in Quest OS switch by itself (after "try" worked)
+  python installer/setup.py terminal   SteamOS's terminal on this PC, over the cable: for Wi-Fi when the desktop's window stays black
   python installer/setup.py update     gets the newest version from GitHub and puts it onto the headset. Games, sign-in and settings stay
   python installer/setup.py undo       puts the start from before the last update back
   python installer/setup.py rescue     gets Quest OS back when the headset does not start any more
@@ -27,6 +28,7 @@ import build
 import collect
 import online
 import storage
+import terminal
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 WORK = REPO / "work"
@@ -475,6 +477,23 @@ def desktop():
     return subprocess.Popen([sys.executable, str(base() / "quest3" / "window.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def connected(seconds=180):
+    """Waits for SteamOS's desktop. The window needs the cable's network, and some PCs block that."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if terminal.desktop_answers():
+            return True
+        time.sleep(3)
+    print("\nThe window does not reach the headset, it will stay black. Often IPv6 is switched off on the headset's network adapter, or a VPN or firewall blocks it.\n"
+          "You do not need it: open a second command line here and run   python installer/setup.py terminal   then type   wifi\n"
+          "Steam's sign-in also works with the QR code and the Steam app on a phone.")
+    return False
+
+
+def open_terminal(_):
+    print(terminal.open_terminal())
+
+
 def try_out(_):
     headset = Headset().one()
     same(headset)
@@ -493,6 +512,7 @@ def try_out(_):
           "Keep the cable in: a window on this PC shows SteamOS's desktop, type and click there.\n"
           "After signing in, restart the headset. Did SteamOS start, and did Quest OS come back?")
     try:
+        connected()
         ask("both worked")
     finally:
         if window:
@@ -546,14 +566,14 @@ def remove(_):
 
 def main():
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    options.add_argument("step", choices="check prepare install try enable update undo rescue remove".split())
+    options.add_argument("step", choices="check prepare install try enable terminal update undo rescue remove".split())
     options.add_argument("--size", type=int, default=100, help="GB for SteamOS with its games (install), at least 40")
     options.add_argument("--here", action="store_true", help="update: with this version, without asking GitHub")
     chosen = options.parse_args()
     if chosen.size < 40:
         stop("SteamOS needs at least 40 GB.")
     try:
-        {"check": check, "prepare": prepare, "install": install, "try": try_out, "enable": enable, "update": update, "undo": undo, "rescue": rescue, "remove": remove}[chosen.step](chosen)
+        {"check": check, "prepare": prepare, "install": install, "try": try_out, "enable": enable, "terminal": open_terminal, "update": update, "undo": undo, "rescue": rescue, "remove": remove}[chosen.step](chosen)
     except KeyboardInterrupt:
         stop("by you.")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as error:

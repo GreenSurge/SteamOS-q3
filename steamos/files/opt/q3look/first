@@ -9,6 +9,8 @@ online() { nmcli -t -f DEVICE,STATE device 2>/dev/null | grep -q '^wlan0:connect
 echo "Welcome to SteamOS."
 echo
 echo "It needs Wi-Fi first. Type in the SteamOS window on your PC."
+echo "Is that window black? Run there:  python installer/setup.py terminal"
+echo "and type:  wifi"
 until online; do
   echo
   /usr/bin/wifi
