@@ -7,15 +7,30 @@ Read [DISCLAIMER.md](../DISCLAIMER.md) first. Plan about an hour, most of it wai
 - A **Quest 3** (not 3S) with an **unlocked bootloader** and **Magisk**, running from slot A.
 - Quest OS build **53145330037100520** or **53145330044500520**. Other builds are refused: the tracking helper only fits these.
 - **112 GB free** on the headset. With `--size 60` it is 72 GB, 40 is the least.
-- A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer** with `pip install zstandard pillow`.
+- A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer**.
 - On Windows also **WSL** with Ubuntu (`wsl --install -d Ubuntu`). It needs about 18 GB of its own while SteamOS's disk is made. Set Ubuntu as the default (`wsl --set-default Ubuntu`).
 - USB debugging switched on in the headset, and "Shell" allowed in Magisk.
 
-Download this repository, then the parts of the same version from its [releases](../../../releases), and unpack them into `work/parts`.
+## With the setup wizard (Windows)
 
-## Steps
+The easy way. The wizard runs the same steps as the command line below.
 
-Run them one after the other in the folder of this repository, with the headset plugged in:
+1. Download **`SteamOS-q3-Setup.exe`** from the newest version in the [releases](../../../releases), under "Assets". Put it into an empty folder on a drive with about 40 GB free and open it. Windows may warn about it, because it is not signed.
+2. Plug the headset in and put it on once: allow USB debugging, and "Shell" in Magisk. Click **Re-check** until it says that the headset is unlocked and rooted. If something is missing on your PC, it names it.
+3. Click **Download files**.
+4. Click **Install SteamOS** and choose the size. It downloads SteamOS from Valve (10 GB), copies files from your headset and installs. Leave the cable in, and keep the PC awake.
+5. **Copy the folder `work/backup` to a second place**, for example a USB stick. It is the way back. It is in the `SteamOS-q3` folder next to the exe.
+6. Click **Test boot** and type your Wi-Fi name and password. SteamOS starts from memory and connects by itself. Steam appears in the headset after some minutes: sign in there, for example with its QR code and the Steam app on your phone. The windows on the PC may stay black, you do not need them.
+7. Restart the headset. Quest OS comes back. Answer the wizard's question with **Yes** only if both worked.
+8. Click **Enable app**. From now on the SteamOS app in Quest OS starts SteamOS.
+
+It stops at the first thing that is not as it should be, and says why. Do not work round such a stop. Then go on with [Every day](#every-day).
+
+## With the command line (Windows and Linux)
+
+Download this repository, then the parts of the same version from its [releases](../../../releases), and unpack them into `work/parts`. Python also needs `pip install zstandard pillow`.
+
+Run these one after the other in the folder of this repository, with the headset plugged in:
 
 | Command | What it does | Changes the headset? |
 | --- | --- | --- |
@@ -29,7 +44,7 @@ After `install`, **copy `work/backup` to a second place**, for example a USB sti
 
 It stops at the first thing that is not as it should be, and says why. Do not work round such a stop: it is there because the next step could break something.
 
-## The first start
+### The first start
 
 Keep the cable in. `setup.py try` opens a window on your PC that shows SteamOS's desktop: type and click there, the headset has no keyboard of its own.
 
@@ -59,8 +74,8 @@ Games, saves and the Steam sign-in stay. [UPDATING.md](UPDATING.md) has the step
 
 ## Getting rid of it
 
-`python installer/setup.py remove` in Quest OS. SteamOS with all its games and saves is deleted, Quest OS stays as it is.
+In Quest OS: **Uninstall** in the setup wizard, or `python installer/setup.py remove`. SteamOS with all its games and saves is deleted, Quest OS stays as it is.
 
 ## After a Quest OS update or a change in Magisk
 
-The app refuses to switch, because Quest OS's startup is another one now. Run `remove`, then install again. An update also puts Quest OS on slot B, and there this does not work.
+The app refuses to switch, because Quest OS's startup is another one now. Uninstall SteamOS, then install it again. An update also puts Quest OS on slot B, and there this does not work.
