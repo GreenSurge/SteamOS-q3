@@ -1364,3 +1364,43 @@ index 0000000..804762c
 +  export CONSOLE=$! _Q2P_DONE=1
 +  exec /bin/nosync /bin/sh /init.q3s
 +}
+diff --git a/quest3/window.py b/quest3/window.py
+index bc9494c..8d69db7 100644
+--- a/quest3/window.py
++++ b/quest3/window.py
+@@ -1,5 +1,7 @@
+ import pathlib
++import socket
+ import sys
++import time
+ 
+ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+ import q3s_remote as remote
+@@ -7,6 +9,27 @@ import q3s_remote as remote
+ import boot
+ 
+ remote.q3s_serve.HEADSET = boot.ADDRESS
++V4 = "10.86.200.233"   # the headset gives the PC an address since 0.6.1: also works where IPv6 is switched off
++
++
++def find(port=remote.q3s_serve.PORT):
++    while True:
++        places = [(socket.AF_INET, (V4, port))] + [(socket.AF_INET6, (boot.ADDRESS, port, 0, index)) for index, _ in socket.if_nameindex()]
++        for family, place in places:
++            link = socket.socket(family, socket.SOCK_STREAM)
++            link.settimeout(0.3)
++            try:
++                link.connect(place)
++            except OSError:
++                link.close()
++                continue
++            link.settimeout(None)
++            link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
++            return link
++        time.sleep(0.5)
++
++
++remote.q3s_serve.find = find
+ 
+ 
+ class Window(remote.Remote):

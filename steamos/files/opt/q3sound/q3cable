@@ -1,0 +1,8 @@
+#!/bin/bash
+# An address for the PC on the USB cable. The desktop's window on the PC goes over this link. Without an address some PCs take the link down again
+# (NetworkManager on Linux), and with IPv6 switched off there is no other one. No gateway and no DNS: the PC's internet stays where it is.
+ip=10.86.200.233
+until [ -e /sys/class/net/usb0 ]; do sleep 2; done
+ip link set usb0 up; ip addr replace $ip/29 dev usb0
+exec dnsmasq -k --conf-file=/dev/null --port=0 --interface=usb0 --bind-interfaces --except-interface=lo --dhcp-range=10.86.200.234,10.86.200.238,1h \
+  --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile=/run/q3cable.leases --pid-file= --log-facility=-

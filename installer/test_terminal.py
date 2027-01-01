@@ -1,5 +1,5 @@
 """python -m unittest test_terminal: the terminal over the cable, without a headset."""
-import io, time, unittest
+import io, os, sys, time, unittest
 import terminal
 
 
@@ -46,6 +46,23 @@ class Terminal(unittest.TestCase):
         terminal.ports = lambda: []
         with self.assertRaises(ValueError):
             terminal.open_terminal()
+
+    @unittest.skipIf(sys.platform == "win32", "Linux's side")
+    def test_linux_port(self):
+        import pty, tty
+        ours, theirs = pty.openpty()
+        tty.setraw(ours)
+        port, out = terminal.Port(os.ttyname(theirs)), io.BytesIO()
+        os.write(ours, b"[root@quest3 /]# ")
+
+        class Slow(Keys):
+            def read(self):
+                time.sleep(0.15)
+                return super().read()
+        self.assertEqual(terminal.talk(port, Slow(b"wi", b"fi\r", b"", terminal.LEAVE), out), "closed")
+        self.assertEqual(os.read(ours, 100), b"\rwifi\r")
+        self.assertEqual(out.getvalue(), b"[root@quest3 /]# ")
+        port.close()
 
 
 if __name__ == "__main__":

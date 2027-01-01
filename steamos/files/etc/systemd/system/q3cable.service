@@ -1,0 +1,8 @@
+[Unit]
+Description=Quest 3: an address for the PC on the USB cable
+[Service]
+ExecStart=/opt/q3sound/q3cable
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

@@ -4,18 +4,18 @@ import sys
 import threading
 import time
 
-ADDRESS, DOOR = "fe80::51:33ff:fe00:1", 10812   # where the desktop's window finds the headset
+ADDRESS, V4, DOOR = "fe80::51:33ff:fe00:1", "10.86.200.233", 10812   # where the desktop's window finds the headset
 LEAVE = b"\x1d"   # Ctrl+]
 
 
 def desktop_answers(seconds=0.5):
     """Does the headset's desktop answer over the cable's network? The window on the PC needs that."""
     import socket
-    for index, _ in socket.if_nameindex():
-        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as link:
+    for family, place in [(socket.AF_INET, (V4, DOOR))] + [(socket.AF_INET6, (ADDRESS, DOOR, 0, index)) for index, _ in socket.if_nameindex()]:
+        with socket.socket(family, socket.SOCK_STREAM) as link:
             link.settimeout(seconds)
             try:
-                link.connect((ADDRESS, DOOR, 0, index))
+                link.connect(place)
                 return True
             except OSError:
                 pass
@@ -116,7 +116,10 @@ else:
 
     class Port:
         def __init__(self, name):
-            self.file = os.open(name, os.O_RDWR | os.O_NOCTTY)
+            try:
+                self.file = os.open(name, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            except PermissionError:
+                raise OSError(f"no permission for {name}. Run it with sudo, or join its group (dialout or uucp) and sign in again") from None
             tty.setraw(self.file)
             state = termios.tcgetattr(self.file)
             state[4] = state[5] = termios.B115200
@@ -126,7 +129,9 @@ else:
             return os.read(self.file, 4096) if select.select([self.file], [], [], 0.05)[0] else b""
 
         def write(self, data):
-            os.write(self.file, data)
+            while data:
+                select.select([], [self.file], [], 2)
+                data = data[os.write(self.file, data):]
 
         def close(self):
             os.close(self.file)

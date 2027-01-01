@@ -484,7 +484,7 @@ def connected(seconds=180):
         if terminal.desktop_answers():
             return True
         time.sleep(3)
-    print("\nThe window does not reach the headset, it will stay black. Often IPv6 is switched off on the headset's network adapter, or a VPN or firewall blocks it.\n"
+    print("\nThe window does not reach the headset, it will stay black. Often a VPN or a firewall blocks the headset's network adapter, or it is switched off.\n"
           "You do not need it: open a second command line here and run   python installer/setup.py terminal   then type   wifi\n"
           "Steam's sign-in also works with the QR code and the Steam app on a phone.")
     return False
