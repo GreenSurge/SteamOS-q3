@@ -47,6 +47,10 @@ Please give both a star. The installer downloads the second one and adds the cha
 
 You need a Quest 3 with an unlocked bootloader and Magisk, 112 GB free on it, and a Windows PC with WSL (or Linux) and about 40 GB free. Then follow [docs/INSTALL.md](docs/INSTALL.md).
 
+## Update
+
+You have it already, and want the newest version? Games and saves stay, also when you come from an old version: [docs/UPDATING.md](docs/UPDATING.md).
+
 Something went wrong? [docs/RESCUE.md](docs/RESCUE.md).
 
 ## What is not in here
