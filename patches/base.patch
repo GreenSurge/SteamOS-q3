@@ -187,7 +187,7 @@ index e3bf48a..d678f01 100644
  		// q2vrtest touches /dev/shm/q2ctl-go once vrserver has answered Steam's SetActionManifestPath (fallback: ~90 s)
  		bool go = false;
 diff --git a/image/src/init/init b/image/src/init/init
-index dbcebc9..0443f4b 100644
+index dbcebc9..2200fa5 100644
 --- a/image/src/init/init
 +++ b/image/src/init/init
 @@ -3665,7 +3665,7 @@ fi
@@ -252,16 +252,62 @@ index dbcebc9..0443f4b 100644
          except Exception as e: log('frame timing: %s' % e); timings = None
      if timings and tuner and time.time() - t_tune > 10:
          t_tune = time.time()
-@@ -11560,6 +11590,9 @@ class SleepSession:
+@@ -10951,7 +10981,7 @@ KEEP_RUNNING = frozenset(('pipewire', 'pipewire-pulse', 'wireplumber', 'pulseaud
+ 
+ 
+ def new_undo():
+-    return {'planes': [], 'crtc': [], 'pids': [], 'wrappers': [], 'knobs': [], 'kms': False, 'muted': False, 'island': False}
++    return {'planes': [], 'crtc': [], 'pids': [], 'wrappers': [], 'knobs': [], 'kms': False, 'muted': False, 'island': False, 'blu': False}
+ 
+ 
+ def parse_prox(data):
+@@ -11546,6 +11576,25 @@ class SleepSession:
+             drm_atomic(fd, [[crtc, [[active[0], 0]]]], modeset=True)
+             self.log('panel off', to_kmsg=True)
+ 
++    def backlight_chip(self, on):
++        """Quest 3: both screens are lit by a chip of its own.  Its driver cuts its power and gives it back, as in Quest OS's sleep;
++        nothing is written to the chip."""
++        d, name = self.p('/sys/bus/platform/drivers/oculus,blu'), 'vendor:oculus,blu'
++        if os.path.exists('%s/%s' % (d, name)) == on:
++            return
++        if not on:
++            self.undo['blu'] = True
++            self.save_undo()
++        for left in (2, 1, 0):
++            try:
++                self.write_bytes(d + ('/bind' if on else '/unbind'), name.encode('ascii'))
++                self.log('backlight chip %s' % ('on' if on else 'off'), to_kmsg=True)
++                return
++            except OSError as e:
++                self.log('backlight chip: %s' % e, to_kmsg=True)
++                if left:
++                    self.sleep(0.2)
++
+     def crtc_used(self):
+         """The CRTC that shows the picture (asked before PAUSE, which takes the planes off it), or None."""
+         try:
+@@ -11560,6 +11609,11 @@ class SleepSession:
  
      def panel_off(self, crtc):
          """After PAUSE: q2kmsd took the picture away, but the panel is still on, glows and gets warm."""
 +        if os.path.exists(self.p('/etc/quest3')):
-+            self.log('panel stays on, dark', to_kmsg=True)
++            # switched off and on again, its left half stays black.  The backlight does not follow /sys/class/backlight either: Meta's
++            # driver ignores it until Quest OS allows it, and 0 would still be a short flash
++            self.backlight_chip(False)
 +            return
          try:
              fd = self.drm_open()
              try:
+@@ -11665,6 +11719,8 @@ class SleepSession:
+             self.unlink_quiet(self.p('/run/q2island.done'))   # q2island-wait does nothing while it exists
+             rc, _, err = self._run(['systemctl', 'start', '--no-block', 'q2-island.service'], timeout=15)
+             self.log('tracking started again (rc=%d %s)' % (rc, err.strip()[-160:]))
++        if self.undo['blu']:
++            step('backlight chip', lambda: self.backlight_chip(True))   # first: it starts while the apps wake up
+         step('power settings', lambda: knobs(False))
+         if self.undo['planes'] or self.undo['crtc']:
+             step('picture', self.planes_on)   # before SteamVR draws again
 diff --git a/image/src/island/q2ctlinput.py b/image/src/island/q2ctlinput.py
 index 3943a83..4071529 100644
 --- a/image/src/island/q2ctlinput.py
@@ -287,19 +333,65 @@ index 3943a83..4071529 100644
      c = ctl_get(cid, ptype); c.npk += 1
      p = d[20 if q3 else 24:]; i = 0
 diff --git a/image/src/prof/q2sleep b/image/src/prof/q2sleep
-index 49453c7..52e42b0 100644
+index 49453c7..c60d7b6 100644
 --- a/image/src/prof/q2sleep
 +++ b/image/src/prof/q2sleep
-@@ -681,6 +681,9 @@ class SleepSession:
+@@ -72,7 +72,7 @@ KEEP_RUNNING = frozenset(('pipewire', 'pipewire-pulse', 'wireplumber', 'pulseaud
+ 
+ 
+ def new_undo():
+-    return {'planes': [], 'crtc': [], 'pids': [], 'wrappers': [], 'knobs': [], 'kms': False, 'muted': False, 'island': False}
++    return {'planes': [], 'crtc': [], 'pids': [], 'wrappers': [], 'knobs': [], 'kms': False, 'muted': False, 'island': False, 'blu': False}
+ 
+ 
+ def parse_prox(data):
+@@ -667,6 +667,25 @@ class SleepSession:
+             drm_atomic(fd, [[crtc, [[active[0], 0]]]], modeset=True)
+             self.log('panel off', to_kmsg=True)
+ 
++    def backlight_chip(self, on):
++        """Quest 3: both screens are lit by a chip of its own.  Its driver cuts its power and gives it back, as in Quest OS's sleep;
++        nothing is written to the chip."""
++        d, name = self.p('/sys/bus/platform/drivers/oculus,blu'), 'vendor:oculus,blu'
++        if os.path.exists('%s/%s' % (d, name)) == on:
++            return
++        if not on:
++            self.undo['blu'] = True
++            self.save_undo()
++        for left in (2, 1, 0):
++            try:
++                self.write_bytes(d + ('/bind' if on else '/unbind'), name.encode('ascii'))
++                self.log('backlight chip %s' % ('on' if on else 'off'), to_kmsg=True)
++                return
++            except OSError as e:
++                self.log('backlight chip: %s' % e, to_kmsg=True)
++                if left:
++                    self.sleep(0.2)
++
+     def crtc_used(self):
+         """The CRTC that shows the picture (asked before PAUSE, which takes the planes off it), or None."""
+         try:
+@@ -681,6 +700,11 @@ class SleepSession:
  
      def panel_off(self, crtc):
          """After PAUSE: q2kmsd took the picture away, but the panel is still on, glows and gets warm."""
 +        if os.path.exists(self.p('/etc/quest3')):
-+            self.log('panel stays on, dark', to_kmsg=True)
++            # switched off and on again, its left half stays black.  The backlight does not follow /sys/class/backlight either: Meta's
++            # driver ignores it until Quest OS allows it, and 0 would still be a short flash
++            self.backlight_chip(False)
 +            return
          try:
              fd = self.drm_open()
              try:
+@@ -786,6 +810,8 @@ class SleepSession:
+             self.unlink_quiet(self.p('/run/q2island.done'))   # q2island-wait does nothing while it exists
+             rc, _, err = self._run(['systemctl', 'start', '--no-block', 'q2-island.service'], timeout=15)
+             self.log('tracking started again (rc=%d %s)' % (rc, err.strip()[-160:]))
++        if self.undo['blu']:
++            step('backlight chip', lambda: self.backlight_chip(True))   # first: it starts while the apps wake up
+         step('power settings', lambda: knobs(False))
+         if self.undo['planes'] or self.undo['crtc']:
+             step('picture', self.planes_on)   # before SteamVR draws again
 diff --git a/quest3/heat b/quest3/heat
 new file mode 100644
 index 0000000..14982ba

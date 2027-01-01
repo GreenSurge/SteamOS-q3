@@ -49,6 +49,7 @@ If the picture looks bent, measure your lenses: [LENS.md](LENS.md).
 - **To SteamOS:** open the SteamOS app, press Start SteamOS.
 - **To Quest OS:** restart the headset.
 - **Sleep:** lay it down. It sleeps after 5 minutes of lying still and wakes when you pick it up.
+- **The power button:** a short press puts it to sleep, the next one wakes it. Hold it for 2 seconds for a menu with Shut down and Restart. Holding it for 8 seconds switches it off by force.
 - **The terminal:** hold both volume buttons for 2 seconds, the same hides it. With a keyboard: Ctrl+Alt+T.
 - **Watch along on the PC:** with the cable in, `python installer/setup.py view` opens a window with what you see in the headset, in SteamOS (with sound) and in Quest OS (without). It stays open and follows when you restart from one to the other. Good for recording. Keys: L left eye, R right eye, B both, + and - size, F full screen, Esc leaves it, M sound on and off. Without a [lens table of your own](LENS.md) the picture looks bent in the window. It needs Pillow (`python -m pip install pillow`), and for Quest OS also [ffmpeg](https://ffmpeg.org). In Quest OS it may show your room: think of that before you share it.
 
