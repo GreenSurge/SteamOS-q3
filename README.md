@@ -11,7 +11,7 @@ SteamOS **next to** Quest OS on a Meta Quest 3. Both stay on the headset: open t
 SteamOS on Quest headsets is the work of others, and this would not exist without them:
 
 - **[URFAVF3MBOY/quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos)** got SteamOS running on the Quest 2 in the first place.
-- **[jrvr-cs/quest3-steamos](https://github.com/jrvr-cs/quest3-steamos)** continued it and brought it to the Quest 3S and Quest 3: kernel, display, graphics, Wi-Fi, Meta's tracking, SteamVR.
+- **[jrvr-cs/quest3-steamos](https://github.com/jrvr-cs/quest3-steamos)** continued it and brought it to the Quest 3: kernel, display, graphics, Wi-Fi, Meta's tracking, SteamVR.
 
 Please give both a star. The installer downloads the second one and adds the changes in [`patches/`](patches).
 
