@@ -6,7 +6,7 @@
   python installer/setup.py try        starts SteamOS once from the PC, only from memory
   python installer/setup.py enable     lets the SteamOS app in Quest OS switch by itself (after "try" worked)
   python installer/setup.py terminal   SteamOS's terminal on this PC, over the cable: for Wi-Fi when the desktop's window stays black
-  python installer/setup.py view       shows what you see in the headset in a window on this PC, with sound
+  python installer/setup.py view       shows what you see in the headset in a window on this PC, in SteamOS and Quest OS
   python installer/setup.py update     gets the newest version from GitHub and puts it onto the headset. Games, sign-in and settings stay
   python installer/setup.py undo       puts the start from before the last update back
   python installer/setup.py rescue     gets Quest OS back when the headset does not start any more
@@ -513,7 +513,8 @@ def view(_):
     """What the headset's screens show, in a window on this PC."""
     if subprocess.run([sys.executable, "-c", "import PIL.ImageTk, tkinter"], capture_output=True).returncode:
         stop("the window needs Pillow and tkinter: python -m pip install pillow (on Linux also the package python3-tk or tk).")
-    print("A window opens with what the headset shows, over the cable. SteamOS has to be running.\n"
+    print("A window opens with what the headset shows, over the cable, in SteamOS and in Quest OS. It stays open when you restart from one to the other.\n"
+          + ("" if shutil.which("ffmpeg") else "Without ffmpeg on this PC it only shows SteamOS: ffmpeg.org\n") +
           "Keys: L left eye, R right eye, B both, + and - size, F full screen, Esc leaves it, M sound on and off. Closing the window ends it.")
     subprocess.run([sys.executable, str(REPO / "installer" / "view.py")])
 

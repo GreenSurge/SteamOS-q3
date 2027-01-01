@@ -1,7 +1,9 @@
-"""A window on the PC with what the headset's screens show, and its sound, over the cable. For watching along and for recording.
+"""A window on the PC with what the headset's screens show, over the cable, in SteamOS (with sound) and in Quest OS. It follows a restart
+from one to the other by itself. Quest OS's picture comes from Android's own screenrecord through adb, and needs ffmpeg on the PC.
 Keys: L left eye, R right eye, B both, + and - size, F full screen, Esc leaves it, M sound."""
 import ctypes
 import io
+import pathlib
 import shutil
 import socket
 import struct
@@ -14,6 +16,9 @@ import terminal
 
 PICTURES, SOUND, MAP_SIZE = 10813, 10816, 8 + 2 * 97 * 97 * 2 * 4
 CELLS, WIDE = 30, .82
+MARK = 20000001   # bits a second; the odd number marks our own recording
+WIDTH, HEIGHT = 2064, 1104   # Quest OS's picture, both eyes: half of the screens' pixels
+KEPT = pathlib.Path(__file__).resolve().parent.parent / "work" / "lens.map"   # SteamOS hands over the headset's own lens table, Quest OS has none
 NAMES = {"l": "left eye", "r": "right eye", "b": "both eyes"}
 
 
@@ -91,17 +96,17 @@ class Lens:
         return picture.transform((size, size), Image.Transform.MESH, cells, Image.Resampling.BILINEAR)
 
 
-def draw(data, eyes, size, lens):
-    """One JPEG of the headset as the window shows it. eyes: l, r or b."""
+def draw(picture, eyes, size, lens, whole=False):
+    """A picture of the headset as the window shows it. eyes: l, r or b. whole: both eyes are in it, whatever was asked for."""
     from PIL import Image
-    picture = Image.open(io.BytesIO(data))
-    picture.load()
     half = picture.width // 2
 
     def one(eye, left, width, size):
         if lens:
             return lens.straight(picture, eye, left, width, size)
         return picture.crop((left, 0, left + width, picture.height)).resize((size, size), Image.Resampling.BILINEAR)
+    if eyes != "b" and whole:
+        return one(1, 0, half, size) if eyes == "r" else one(0, half, half, size)
     if eyes != "b":
         return one(int(eyes == "r"), 0, picture.width, size)
     size = size * 3 // 4
@@ -196,11 +201,79 @@ def pictures(link, eyes):
             yield got, data
 
 
+def jpeg(data):
+    from PIL import Image
+    picture = Image.open(io.BytesIO(data))
+    picture.load()
+    return picture
+
+
+def quest_os(adb):
+    """The serial number of the one Quest 3 that runs Quest OS, or None."""
+    try:
+        said = subprocess.run([adb, "devices", "-l"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = [line.split()[0] for line in said.splitlines() if " device " in line and "device:eureka" in line]
+    return found[0] if len(found) == 1 else None
+
+
+def stop_recording(adb, serial):
+    """While the headset sleeps, screenrecord does not notice by itself that nobody listens any more. Only ours is stopped."""
+    try:
+        subprocess.run([adb, "-s", serial, "shell", f"pkill -INT -f 'bit-rate {MARK}'"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def quest_pictures(adb, ffmpeg, serial, patience=6):
+    """Endless: Quest OS's pictures, both eyes, turned like SteamOS's. Ends when the headset sleeps or restarts."""
+    from PIL import Image
+    # exec-out and not "shell": that one changes line ends on Windows. It ends after 10 minutes at the latest, and is started again then
+    source = subprocess.Popen([adb, "-s", serial, "exec-out", f"screenrecord --time-limit 600 --output-format=h264 --bit-rate {MARK} --size {WIDTH}x{HEIGHT} - 2>/dev/null"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    decoder = subprocess.Popen([ffmpeg, "-nostdin", "-v", "error", "-flags", "low_delay", "-probesize", "200000", "-analyzeduration", "0", "-f", "h264", "-i", "-",
+                                "-vf", "framestep=3,hflip,vflip", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                               stdin=source.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    source.stdout.close()
+    seen, ended = [time.monotonic()], threading.Event()
+
+    def watch():
+        while not ended.wait(1):
+            if time.monotonic() - seen[0] > patience:
+                decoder.kill()
+                return
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        while len(data := decoder.stdout.read(WIDTH * HEIGHT * 3)) == WIDTH * HEIGHT * 3:
+            seen[0] = time.monotonic()
+            yield Image.frombytes("RGB", (WIDTH, HEIGHT), data)
+    finally:
+        ended.set()
+        decoder.kill()
+        decoder.wait()
+        decoder.stdout.close()
+        source.kill()
+        source.wait()
+        stop_recording(adb, serial)
+
+
+def kept_lens():
+    return Lens(KEPT.read_bytes()) if KEPT.is_file() and KEPT.stat().st_size == MAP_SIZE else None
+
+
 def lens_of(link):
     link.sendall(b"m")
     count, _, _ = struct.unpack(">IHH", receive(link, 8))
     data = receive(link, count)
-    return Lens(data) if len(data) == MAP_SIZE else None
+    if len(data) != MAP_SIZE:
+        return None
+    try:   # for Quest OS's picture
+        if KEPT.parent.is_dir():
+            KEPT.write_bytes(data)
+    except OSError:
+        pass
+    return Lens(data)
 
 
 class View:
@@ -208,9 +281,10 @@ class View:
         import tkinter
         self.window = tkinter.Tk()
         self.window.title("Quest 3 - waiting for the headset")
+        self.adb, self.ffmpeg, self.system, self.waiting, self.serial = shutil.which("adb"), shutil.which("ffmpeg"), "", "waiting for the headset", None
         self.window.configure(background="black")
         self.eyes, self.size, self.new, self.photo, self.count, self.full, self.bent = "r", 900, None, None, 0, False, False
-        self.label = tkinter.Label(self.window, borderwidth=0, background="black", foreground="white", text="Waiting for the headset: start SteamOS, keep the cable in", width=60, height=30)
+        self.label = tkinter.Label(self.window, borderwidth=0, background="black", foreground="white", text="Waiting for the headset. Keep the cable in.", width=60, height=30)
         self.label.pack(expand=True)
         for key in "lrb":
             for name in (key, key.upper()):
@@ -233,19 +307,39 @@ class View:
 
     def receive(self):
         while True:
+            serial = quest_os(self.adb) if self.adb else None
+            if serial:
+                self.quest(serial)
+                time.sleep(1)
+                continue
+            self.waiting, self.serial = "waiting for the headset", None
             link = find(PICTURES)
             if link:
+                self.system = "SteamOS"
                 try:
                     with link:
-                        lens = lens_of(link)
+                        lens = lens_of(link) or kept_lens()
                         self.bent = not lens
                         for eyes, data in pictures(link, lambda: self.eyes):
-                            self.new = draw(data, eyes, self.size, lens)
-                            self.count += 1
-                            self.window.event_generate("<<Picture>>", when="tail")
+                            self.put(draw(jpeg(data), eyes, self.size, lens))
                 except OSError:
                     pass
             time.sleep(1)
+
+    def quest(self, serial):
+        if not self.ffmpeg:
+            self.waiting = "Quest OS's picture needs ffmpeg on this PC"
+            return
+        self.waiting, self.system, lens = "the headset sleeps, or its picture is not there yet", "Quest OS", kept_lens()
+        self.bent = not lens
+        self.serial = serial
+        for picture in quest_pictures(self.adb, self.ffmpeg, serial):
+            self.put(draw(picture, self.eyes, self.size, lens, whole=True))
+
+    def put(self, picture):
+        self.new = picture
+        self.count += 1
+        self.window.event_generate("<<Picture>>", when="tail")
 
     def show(self, _):
         from PIL import ImageTk
@@ -259,12 +353,15 @@ class View:
             self.photo.paste(picture)
 
     def title(self):
-        sound = ("on" if self.sound.on else "off") if self.sound.played else "waiting"
-        state = f"{NAMES[self.eyes]}{' (lenses not measured)' if self.bent else ''} - {self.count / 2:.0f} pictures/s - sound {sound} - keys L R B, + -, F, M"
-        self.window.title("Quest 3 - " + (state if self.count else "waiting for the headset"))
+        sound = ("on" if self.sound.on else "off") if self.sound.played else "none" if self.system == "Quest OS" else "waiting"
+        state = f"{self.system}, {NAMES[self.eyes]}{' (lenses not measured)' if self.bent else ''} - {self.count / 2:.0f} pictures/s - sound {sound} - keys L R B, + -, F, M"
+        self.window.title("Quest 3 - " + (state if self.count else self.waiting))
         self.count = self.sound.played = 0
         self.window.after(2000, self.title)
 
 
 if __name__ == "__main__":
-    View().window.mainloop()
+    view = View()
+    view.window.mainloop()
+    if view.serial:
+        stop_recording(view.adb, view.serial)
