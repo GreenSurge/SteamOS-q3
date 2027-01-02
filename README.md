@@ -24,7 +24,7 @@ Please give both a star. The installer downloads the second one and adds the cha
 | **A storage driver that cannot write anywhere else** | It refuses every write outside SteamOS's own file ([how it works](docs/HOW-IT-WORKS.md)) |
 | **Sound and Bluetooth** | The headset's speakers, and the Bluetooth radio |
 | **Lens correction** | A way to measure your own headset's lenses ([docs/LENS.md](docs/LENS.md)), and a fix for the picture stretching when you look up or down |
-| **Cooling** | The fan follows the battery's heat, from 33 °C and full from 39 °C. Charging stops while it is warm. From 42 °C the processor and graphics slow down step by step, and at 50 °C it restarts into Quest OS. Or choose **Fan always on full** in the SteamOS app or for the test boot |
+| **Cooling** | The fan follows the battery's heat, from 33 °C and full from 39 °C. Charging slows down when it is warm. From 42 °C the processor and graphics slow down step by step, and at 50 °C it restarts into Quest OS. Or choose **Fan always on full** in the SteamOS app or for the test boot |
 | **The headset's view on your PC** | `python installer/setup.py view` opens a window with what you see in the headset, in SteamOS (with sound) and in Quest OS ([how](docs/INSTALL.md#every-day)) |
 | **Looks** | A loading ring, a night sky instead of the grid, straight into SteamVR, and a hidden terminal (hold both volume buttons for 2 seconds) |
 
