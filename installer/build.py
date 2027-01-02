@@ -19,7 +19,13 @@ SETTINGS = {"var/lib/q3s/vrhz": "72\n", "var/lib/q3s/photonms": "32\n", "var/lib
 PICTURES = ("opt/q3look/background.png", "opt/q3look/loading.q2a")   # too big for the start image: an update leaves them alone
 TRACKING = {"island-inner.sh": "quest3s/island-inner.sh", "q2logd.py": "image/src/island/q2logd.py", "q2ctlinput.py": "image/src/island/q2ctlinput.py", "q2metapose": "quest3/prebuilt/tracking/q2metapose",
             "q2/libq2island.so": "quest3/prebuilt/tracking/libq2island.so", "q2/q2islandhost": "quest3/prebuilt/tracking/q2islandhost", "q2/q2haptics": "image/prebuilt/island/q2haptics"}
-EDITS = (   # (file, before, after): the dual boot's changes to the base's start script
+# The tracking on SteamOS's disk: Quest 3 headsets have one of two sensors for the lens distance
+LENS = (b"{ grep -hE '^[A-Za-z0-9_.-]+=' $R/{system,vendor}/build.prop",
+        b'# The sensor for the lens distance: Quest 3 headsets have one of two. Meta\'s sensors program ends without one, then a file with the middle has to do\nLENS=; [ $HEADSET = panther ] || for f in /sys/bus/i2c/drivers/as5510/*/adc_raw_value /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw; do [ ! -e "$f" ] || LENS=$f; done\nif [ $HEADSET != panther ] && [ -z "$LENS" ]; then\n  LENS=/q2/lens-distance; cat $P/IPD_MIN_ADC <(echo) $P/IPD_MAX_ADC 2>/dev/null | awk \'NF { s += $1; n++ } END { printf "%d\\n", n ? s / n : 0 }\' > $R$LENS; chmod 666 $R$LENS\nfi\n[ $HEADSET = panther ] || log "  lens distance: $LENS"\n{ grep -hE \'^[A-Za-z0-9_.-]+=\' $R/{system,vendor}/build.prop'), (b'  [ $HEADSET = panther ] || for f in /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw; do echo "ro.iad.sysfs_nodes=$f"; done; } > $R/q2/props\n',
+        b'  [ $HEADSET = panther ] || echo "ro.iad.sysfs_nodes=$LENS"; } > $R/q2/props\n')
+EDITS = (("etc/quest3-tracking", b'  raw=$(cat /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw 2>/dev/null | head -n 1)\n',
+          b'  raw=$(cat /sys/bus/i2c/drivers/as5510/*/adc_raw_value /sys/bus/i2c/drivers/ak09973/*/iio:device*/in_magn_z_raw 2>/dev/null | head -n 1)   # a headset has one of the two\n'),
+            # (file, before, after): the dual boot's changes to the base's start script
     ("init.q3s", b"in nbd*) R=$(getarg q3s_rootdev)", b"in nbd*|dm-*) R=$(getarg q3s_rootdev)"),
     ("init.q3s", b"\ninstall_userdata() {\n", b"\ninstall_userdata() {\n  log 'INSTALL: not in this image'; return 1\n"),
     # a disk that does not open: steamos/own-rescue
@@ -76,7 +82,12 @@ def small_files(base, parts):
             put(f"files/etc/systemd/system/multi-user.target.wants/{name}.service", b"", link=f"../{name}.service")
         put("files/opt/q3sound/android/vendor/bin/q3stone", (parts / "q3stone").read_bytes(), 0o755)
         for name, source in TRACKING.items():
-            put(f"files/opt/q3s/meta/{name}", plain(base / source) if source.endswith((".py", ".sh")) else (base / source).read_bytes(), 0o755)
+            data = plain(base / source) if source.endswith((".py", ".sh")) else (base / source).read_bytes()
+            for before, after in LENS if name == "island-inner.sh" else ():
+                if data.count(before) != 1:
+                    raise ValueError("the base's island-inner.sh has changed")
+                data = data.replace(before, after)
+            put(f"files/opt/q3s/meta/{name}", data, 0o755)
         for name, text in SETTINGS.items():
             put(f"settings/{name}", text.encode())
     return held.getvalue()

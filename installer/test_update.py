@@ -12,7 +12,7 @@ class Update(unittest.TestCase):
         self.root, self.base, self.parts = self.place / "root", self.place / "base", self.place / "parts"
         for name in build.TRACKING.values():
             (self.base / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.base / name).write_bytes(f"new {name}\n".encode())
+            (self.base / name).write_bytes((b"".join(before for before, _ in build.LENS) if name.endswith("island-inner.sh") else b"") + f"new {name}\n".encode())
         self.parts.mkdir()
         (self.parts / "q3stone").write_bytes(b"new stone")
         # an old version's disk, in use: with games, a sign-in, a changed setting, and what the tester repaired by hand
