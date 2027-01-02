@@ -425,7 +425,7 @@ def headset_state():
 
 # What the installer asks for (installer/setup.py, judge): it stops otherwise, but only after the long copying
 COPYING = "wizard-copying"   # there while "prepare" runs: left over, it did not finish
-SPARE_GB, LEAST_GB, USUAL_GB, WARMEST, EMPTIEST = 12, 40, 100, 42.0, 50
+SPARE_GB, LEAST_GB, USUAL_GB, WARMEST, EMPTIEST = 12, 40, 100, 42.0, 15
 
 
 def room_and_heat():

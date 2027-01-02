@@ -76,7 +76,7 @@ def judge(facts, size=None):
         need(f["data"] == ["ext4"], f"Quest OS's data is {' '.join(f['data'])}, only ext4 works")
         need(MARK.fullmatch(f["mark"][0]), "the startup is not marked as good yet. Leave the headset on for some minutes and try again")
         need(f["ours"] == ["0"], "boot_a holds SteamOS's start. Run the rescue first")
-        need(int(f["battery"][0]) >= 50, f"the battery is at {f['battery'][0]} %, charge it to 50 % first")
+        need(int(f["battery"][0]) >= 15, f"the battery is at {f['battery'][0]} %, charge it to 15 % first")
         need(int(f["battery"][1]) <= 420, f"the headset is too warm ({int(f['battery'][1]) / 10:.1f} C). Its fan is on full now: leave it on, take it off your head, and try again in a few minutes")
         if size:
             need(f["there"] == ["no"], f"{H} exists already. Run remove first")

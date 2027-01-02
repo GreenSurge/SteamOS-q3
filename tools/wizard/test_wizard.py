@@ -80,7 +80,7 @@ for name, args, limits, runs, words in (
     ("warm, cools down", (df(106.5), [batt(431), batt(431), batt(431), batt(425), batt(420)], 90), (40, 90, 93), go(90), "Cool enough"),
     ("copying warms it up", (df(300), [batt(380), batt(380), batt(440), batt(440), batt(415)], 100), (40, 100, 287), go(100), "now 41.5"),
     ("copied already, cool", (df(106.5), batt(380), 90, True, True), (40, 90, 93), go(90)[1:], "last time"), ("copied already, warm", (df(106.5), [batt(431)] * 4 + [batt(419)], 90, True, True), (40, 90, 93), go(90)[1:], "Cool enough"),
-    ("stop waiting", (df(300), batt(431), 100, True, False, 15), (40, 100, 287), [], "Stopped waiting"), ("unplugged while waiting", (df(300), [batt(431), batt(431), ""], 100), (40, 100, 287), [], "does not answer"), ("no WSL", (df(300), batt(380), 100, True, False, 0, ["WSL with Ubuntu is missing"]), (40, 100, 287), [], "WSL with Ubuntu is missing"), ("battery low", (df(300), batt(380, 49)), None, [], "49 %"),
+    ("stop waiting", (df(300), batt(431), 100, True, False, 15), (40, 100, 287), [], "Stopped waiting"), ("unplugged while waiting", (df(300), [batt(431), batt(431), ""], 100), (40, 100, 287), [], "does not answer"), ("no WSL", (df(300), batt(380), 100, True, False, 0, ["WSL with Ubuntu is missing"]), (40, 100, 287), [], "WSL with Ubuntu is missing"), ("battery low", (df(300), batt(380, 14)), None, [], "14 %"),
     ("size dialog cancelled", (df(300), batt(380), None), (40, 100, 287), [], ""), ("unreadable", ("", "", 100), (40, 100, 100), go(100), ""), ("said no", (df(300), batt(380), 100, False), (40, 100, 287), [], "")):
     got = press(*args); assert got[:2] == (limits, runs) and words in got[2], (name, got); print("ok  ", name)
 # are the files copied already?
@@ -239,8 +239,8 @@ with tempfile.TemporaryDirectory() as d:
     assert "download failed: offline" in shown[0] and "Updated" not in said; print("ok   update: old installer and offline")
 # the button itself
 for name, state, battery, yes, runs, words in (
-    ("goes on", ("0.6.3", "0.6.4"), batt(300), True, 1, ""), ("warm is left to the installer, it turns the fan on", ("0.6.3", "0.6.4"), batt(440), True, 1, ""), ("no space is no problem", ("0.6.3", "0.6.4"), batt(300, 50), True, 1, ""),
-    ("current already", ("0.6.4", "0.6.4"), batt(300), True, 0, "newest version already (0.6.4)"), ("newer than GitHub", ("0.6.5", "0.6.4"), batt(300), True, 0, "newest version already (0.6.5)"), ("battery low", ("0.6.3", "0.6.4"), batt(300, 49), True, 0, "at 49 %"),
+    ("goes on", ("0.6.3", "0.6.4"), batt(300), True, 1, ""), ("warm is left to the installer, it turns the fan on", ("0.6.3", "0.6.4"), batt(440), True, 1, ""), ("no space is no problem", ("0.6.3", "0.6.4"), batt(300, 15), True, 1, ""),
+    ("current already", ("0.6.4", "0.6.4"), batt(300), True, 0, "newest version already (0.6.4)"), ("newer than GitHub", ("0.6.5", "0.6.4"), batt(300), True, 0, "newest version already (0.6.5)"), ("battery low", ("0.6.3", "0.6.4"), batt(300, 14), True, 0, "at 14 %"),
     ("said no", ("0.6.3", "0.6.4"), batt(300), False, 0, ""), ("nothing readable", (None, None), "", True, 1, "")):
     app, log, started = mock.Mock(), [], []; app.state = dict(zip(("version", "newest"), state)); app._log = log.append; app._words = w.WizardApp._words; app._run_in_thread = started.append
     with mock.patch.object(w, "_adb", lambda *a, timeout=30: battery if "dumpsys" in a else df(1)), mock.patch.object(w, "messagebox") as box: box.askyesno.return_value = yes; w.WizardApp.on_update(app)

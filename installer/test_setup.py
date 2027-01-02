@@ -28,13 +28,17 @@ class Setup(unittest.TestCase):
 
     def test_refused(self):
         for before, after in (("eureka", "panther"), ("53145330044500520", "53145330099900520"), ("slot _a", "slot _b"), ("orange 0", "green 1"), ("171056", "171064"), ("sde9", "sde10"), ("196608", "196616"),
-                              ("sda11", "sda12"), ("0:0:0:4", "0:0:0:5"), ("4096 4096", "512 4096"), ("ext4", "f2fs"), ("0000005400", "0000009400"), ("0000005400", "0000001400"), ("ours 0", "ours 1"), ("battery 80", "battery 20"),
+                              ("sda11", "sda12"), ("0:0:0:4", "0:0:0:5"), ("4096 4096", "512 4096"), ("ext4", "f2fs"), ("0000005400", "0000009400"), ("0000005400", "0000001400"), ("ours 0", "ours 1"), ("battery 80", "battery 14"),
                               ("330", "430"), ("OK\n", ""), ("device eureka\n", ""), ("battery 80 330\n", "battery\n"), ("lun 0:0:0:4 0:0:0:0\n", "")):
             self.assertIn(before, GOOD)
             self.assertTrue(setup.judge(GOOD.replace(before, after)), (before, after))
         self.assertTrue(setup.judge(GOOD.replace("464569688", "90000000"), 100 * 10**9))
         self.assertTrue(setup.judge(GOOD.replace("there no", "there yes"), 100 * 10**9))
         self.assertTrue(setup.judge(""))
+
+    def test_battery(self):
+        for level, ready in ((15, True), (14, False), (5, False)):
+            self.assertEqual(not setup.judge(GOOD.replace("battery 80", f"battery {level}")), ready, level)
 
     def test_too_warm(self):
         """The fan is turned on before the installer stops, and only then."""

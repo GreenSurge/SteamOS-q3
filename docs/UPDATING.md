@@ -16,7 +16,7 @@ Games, saves, the Steam sign-in, Wi-Fi, measured lenses and settings you changed
 ## Before you start
 
 - The headset is in **Quest OS**, switched on and plugged into the PC. Coming from SteamOS, restart it and wait a minute.
-- Its battery has at least 50 %. If it is too warm, the installer turns the fan on and tells you to try again in a few minutes.
+- Its battery has at least 15 %, and it stays plugged in. If it is too warm, the installer turns the fan on and tells you to try again in a few minutes.
 - Open a command line in your SteamOS-q3 folder, the one that contains `installer`.
 
 ## From 0.6 or newer
