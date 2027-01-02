@@ -2,6 +2,8 @@
 
 SteamOS **next to** Quest OS on a Meta Quest 3. Both stay on the headset: open the SteamOS app in Quest OS and press **Start SteamOS**. Restart the headset, and Quest OS is back. No PC and no USB stick needed once it is set up.
 
+**Questions, or want to help test?** Join the [Discord](https://discord.gg/C23vWtedQ3).
+
 ![The loading ring](assets/loading.png)
 
 > **Experimental, and it can break your headset.** It has run on one Quest 3 so far. Read [DISCLAIMER.md](DISCLAIMER.md) before anything else.
