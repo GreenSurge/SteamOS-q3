@@ -14,7 +14,7 @@ def check(missing=(), python="py", devices="", su="uid=0(root)", locked="0", the
     app.have_installer = lambda: files; app._log = log.append; app._words = w.WizardApp._words; app._set_labels = lambda: w.WizardApp._set_labels(app); app.lbl = {k: mock.Mock() for k in "connected unlocked rooted steamos".split()}; app.busy = False; app.after = lambda ms, f: f()
     app.btn = {k: mock.Mock() for k in "check files view install try enable remove update".split()}
     app._prereqs = lambda: w.WizardApp._prereqs(app); app._check = lambda: w.WizardApp._check(app)
-    app._set_busy = lambda b: w.WizardApp._refresh_buttons(app)
+    app.repo_dir = tempfile.gettempdir(); app._set_busy = lambda b: w.WizardApp._refresh_buttons(app)
     with mock.patch.object(w, "find_tools", lambda: list(missing)), mock.patch.object(w, "python_cmd", lambda: python), mock.patch.object(w, "_adb", adb), mock.patch.object(w, "newest_version", lambda: newest):
         w.WizardApp._check_worker(app)
     log.append("\nLABEL " + app.lbl["steamos"].configure.call_args[1]["text"] if app.lbl["steamos"].configure.called else "")
@@ -252,4 +252,6 @@ for fan, want in ((None, ()), (True, ("--fan", "full")), (False, ("--fan", "auto
     with open(os.path.join(app.repo_dir, "setup.py"), "w") as f: f.write('add_argument("--fan"' if fan else "old")
     app.installer_path = lambda: os.path.join(app.repo_dir, "setup.py"); assert w.WizardApp._knows_fan(app) is bool(fan)
 print("ok   Test boot: fan, and older installer files are not asked for it")
+for a, b, want in (("0.6.6", "0.6.7", "0.6.7"), ("0.6.7", "0.6.3", "0.6.7"), ("0.6.7", None, "0.6.7"), (None, "0.6.7", "0.6.7"), (None, None, None)): assert w.newer(a, b) == want, (a, b)
+d = tempfile.mkdtemp(); assert w.files_version(d) is None; open(os.path.join(d, "VERSION"), "w").write("0.6.7\n"); assert w.files_version(d) == "0.6.7"; print("ok   installer files newer than GitHub count")
 print("ALL PASS")

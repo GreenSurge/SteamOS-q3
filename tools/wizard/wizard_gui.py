@@ -304,6 +304,20 @@ def knows_update(installer):
         return False
 
 
+def files_version(repo_dir):
+    """The version of the installer files on this PC, or None."""
+    try:
+        with open(os.path.join(repo_dir, "VERSION"), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def newer(github, here):
+    """Files that were handed over can be newer than what is on GitHub."""
+    return here if github and here and older(github, here) else github or here
+
+
 def replace_installer(repo_dir, log):
     """The newest installer over one that cannot update itself. work/ stays, and so do copies of the old files."""
     version, files = fetch_release()
@@ -959,7 +973,7 @@ class WizardApp(tk.Tk):
     def _check(self):
         st = headset_state()
         if st["steamos"] is True:
-            st["version"], st["newest"] = headset_version(), newest_version()
+            st["version"], st["newest"] = headset_version(), newer(newest_version(), files_version(self.repo_dir))
         self.state = st
         self.after(0, self._set_labels)
         if st.get("missing"):
