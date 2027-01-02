@@ -77,7 +77,7 @@ def judge(facts, size=None):
         need(MARK.fullmatch(f["mark"][0]), "the startup is not marked as good yet. Leave the headset on for some minutes and try again")
         need(f["ours"] == ["0"], "boot_a holds SteamOS's start. Run the rescue first")
         need(int(f["battery"][0]) >= 50, f"the battery is at {f['battery'][0]} %, charge it to 50 % first")
-        need(int(f["battery"][1]) <= 420, "the headset is too warm, let it cool down")
+        need(int(f["battery"][1]) <= 420, f"the headset is too warm ({int(f['battery'][1]) / 10:.1f} C). Its fan is on full now: leave it on, take it off your head, and try again in a few minutes")
         if size:
             need(f["there"] == ["no"], f"{H} exists already. Run remove first")
             need(int(f["free"][0]) * 1024 > size + 12 * 10**9, f"{int(f['free'][0]) // 10**6} GB are free, {size // 10**9 + 12} GB are needed")
@@ -161,9 +161,9 @@ class Headset:
                 print(f"\r  {min(100, 100 * sent // whole)} %", end="", flush=True)
         print()
 
-    def step(self, name, *words, seconds=60):
-        """One step of questos/headset.sh. Returns its answer, stops at everything but OK."""
-        script = build.plain(REPO / "questos" / "headset.sh").decode()
+    def step(self, name, *words, seconds=60, script="headset.sh"):
+        """One step of a script in questos/. Returns its answer, stops at everything but OK."""
+        script = build.plain(REPO / "questos" / script).decode()
         done = subprocess.run([self.adb, "-s", self.serial, "shell", "su -c " + shlex.quote(" ".join(["sh -s", name, *map(str, words)]))], input=script.encode(), capture_output=True, timeout=seconds)
         said = self.hide(done.stdout.decode("utf-8", "replace").replace("\r", ""))
         if not re.search(r"^OK", said, re.M):
@@ -201,6 +201,9 @@ def state(**new):
 
 def looked(headset, size=None):
     facts = headset.step("facts")
+    warm = re.search(r"^battery \d+ (\d+)", facts, re.M)
+    if warm and int(warm[1]) > 420:
+        headset.step("cool", script="switch.sh")
     problems = judge(facts, size)
     if problems:
         stop("this headset is not ready:\n  - " + "\n  - ".join(problems))

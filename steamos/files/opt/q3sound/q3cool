@@ -1,13 +1,81 @@
 #!/bin/bash
 # Quest 3: the system runs the fan by the processor's heat only, and the battery is what gets too hot. Fan by the battery; charging only while cool.
-for f in /sys/class/thermal/cooling_device*; do [ "$(cat $f/type)" = pwm-tach-fan0 ] && break; done
-max=$(cat $f/max_state); c=/sys/class/qcom-battery/restrict_chg; want=0; n=0
+# Too warm: processor and graphics slow down in ten steps, like in Quest OS. Each sensor: from where, and where all ten steps are reached.
+# Outside, battery (calculated) and chip are Quest OS's own numbers (vendor/etc/thermal_info_config.json). It has none for the battery's gauge.
+others=${others:-"surf-virt-usr 48000 52000
+batt-virt-usr 58000 63000
+soc-usr 89000 95000"}
+sys=${sys:-/sys} run=${run:-/run/q3s} chosen=${chosen:-/var/lib/q3s/heat} log=${log:-/dev/kmsg} up=${up:-/proc/uptime}
+seen=$run/choice-seen; T=$sys/class/thermal; gauge=$sys/class/power_supply/bq27z561-0/temp; c=$sys/class/qcom-battery/restrict_chg
+fan= gpu=; for f in $T/cooling_device*; do case "$(cat $f/type)" in pwm-tach-fan0) fan=$f;; thermal-devfreq-0) gpu=$f;; esac; done
+soc=; for f in $T/thermal_zone*; do [ "$(cat $f/type 2>/dev/null)" != soc-usr ] || soc=$f/temp; done; before=0 down=1
+max=$(cat $fan/max_state) gmax=$(cat $gpu/max_state) want=0 n=0 level=0 calm=0 cpu=0 gpu_steps=0 
+
+choices() {   # from "heat" and the menu in VR: slow 40-50, stop 45-55 and at least 2 above slow, fan auto, cool, 1-3 (at least) or max,
+  # cpu 0-10 and gpu 0-7: steps slower than full speed. Heat can only slow down further
+  local key value; slow_at=45 stop_at=55 fan_mode=auto cpu=0 gpu_steps=0
+  while read -r key value; do
+    case "$key $value" in
+      "slow "4[0-9]|"slow 50") slow_at=$value;; "stop "4[5-9]|"stop "5[0-5]) stop_at=$value;; "fan auto"|"fan cool"|"fan "[1-3]|"fan max") fan_mode=$value;;
+      "cpu "[0-9]|"cpu 10") cpu=$value;; "gpu "[0-7]) gpu_steps=$value;;
+    esac
+  done 2>/dev/null < $chosen
+  [ $stop_at -ge $((slow_at + 2)) ] || stop_at=$((slow_at + 2))
+  full_at=$((slow_at + 7)); [ $full_at -lt $stop_at ] || full_at=$((stop_at - 1))
+  limits="bq27z561-0 ${slow_at}000 ${full_at}000
+$others"
+}
+air() {   # $1: the battery in tenths. The fan's step: 1 from 33 degrees, 2 from 35, 3 from 37, full from 39. Down again one degree lower
+  local at step=0 s=0
+  for at in 330 350 370 390; do
+    s=$((s + 1)); [ $want -lt $s ] || at=$((at - 10)); [ "$1" -lt $at ] || step=$s
+  done
+  [ $step -lt 4 ] && [ $step -le $max ] && [ $fan_mode != max ] || step=$max
+  want=$step
+}
+wanted() {   # $1: added to every reading. How many of the ten steps the warmest sensor asks for
+  local name from full z t s; most=0
+  while read -r name from full; do
+    for z in $T/thermal_zone*; do
+      [ "$(cat $z/type 2>/dev/null)" = $name ] || continue
+      t=$(cat $z/temp 2>/dev/null); case $t in ''|*[!0-9]*) continue;; esac
+      t=$((t + $1)); [ $t -ge $from ] || continue
+      s=$((1 + (t - from) * 9 / (full - from))); [ $s -le 10 ] || s=10
+      [ $s -le $most ] || most=$s
+    done
+  done <<< "$limits"
+}
+slow() {   # $1: 0 is full speed. At 10 the processor is at 40 % of its steps, the graphics at the third lowest. Never faster than chosen
+  local k=$1 g; [ $k -ge $cpu ] || k=$cpu
+  for p in $sys/devices/system/cpu/cpufreq/policy*; do
+    all=($(tr ' ' '\n' < $p/scaling_available_frequencies | grep . | sort -n)); last=$((${#all[@]} - 1)); [ $last -ge 0 ] || continue
+    [ $k = 0 ] && cap=$(cat $p/cpuinfo_max_freq) || cap=${all[$((last - k * last * 6 / 100))]}
+    [ "$(cat $p/scaling_max_freq)" = $cap ] || echo $cap > $p/scaling_max_freq
+  done
+  g=$((($1 * gmax * 8 / 10 + 5) / 10)); [ $g -ge $gpu_steps ] || g=$gpu_steps; [ "$(cat $gpu/cur_state)" = $g ] || echo $g > $gpu/cur_state
+}
+trap 'rm -f $run/throttle $run/throttle-stop $seen; cpu=0 gpu_steps=0; slow 0; exit 0' TERM INT
+
 while :; do
-  if [ $((n++ % 20)) = 0 ]; then
-    t=$(cat /sys/class/power_supply/bq27z561-0/temp)
-    if [ "$t" -ge 400 ]; then want=$max; elif [ "$t" -ge 370 ] && [ $want -lt 2 ]; then want=2; elif [ "$t" -lt 385 ] && [ $want -gt 2 ]; then want=2; elif [ "$t" -lt 355 ]; then want=0; fi
+  if [ $((n++ % 10)) = 0 ] || [ $chosen -nt $seen ]; then   # a new choice counts at once
+    { : > $seen; } 2>/dev/null; choices 2>/dev/null
+    t=$(cat $gauge); f=$t; [ $fan_mode != cool ] || f=$((t + 50))
+    air $f
+    least=0; case $fan_mode in [1-3]) least=$fan_mode;; esac; [ $want -ge $least ] || want=$least
     [ ! -e $c ] || { if [ "$t" -ge 405 ]; then echo 1 > $c; elif [ "$t" -le 385 ]; then echo 0 > $c; fi; }
+    # up at once by one or two steps, down one step after 10 s, and only when it is a degree cooler
+    old=$level; wanted 0
+    if [ $most -gt $level ]; then level=$((level + (most - level > 3 ? 2 : 1))); calm=0
+    else wanted 1000; if [ $most -lt $level ]; then calm=$((calm + 1)); [ $calm -lt 2 ] || { level=$((level - 1)); calm=0; }; else calm=0; fi; fi
+    slow $level
+    [ $level = $old ] || echo "q3cool: battery $((t / 10)).$((t % 10)) C, slowed down by $level of 10" >> $log
+    # the watcher allows more heat only while this is fresh (etc/quest3-heat)
+    case $t in ''|*[!0-9]*) ;; *) [ ! -d $run ] || { echo ${stop_at}000 > $run/throttle-stop; read -r now _ < $up; echo ${now%.*} > $run/throttle; };; esac
   fi
-  [ "$(cat $f/cur_state)" -ge $want ] || echo $want > $f/cur_state
-  sleep 0.5
+  # the system may want more for the chip and is left alone. It does not turn the fan down again by itself: that is done here, once the chip is below 75
+  now=$(cat $fan/cur_state); [ $want -ge $before ] || down=1; before=$want
+  if [ "$now" -lt $want ]; then echo $want > $fan/cur_state
+  elif [ $down = 1 ] && { [ -z "$soc" ] || [ "$(cat "$soc")" -lt 75000 ]; } 2>/dev/null; then down=0; [ "$now" -le $want ] || echo $want > $fan/cur_state; fi
+  [ -z "$once" ] || [ $n -lt "$once" ] || break
+  sleep ${pause:-0.5}
 done

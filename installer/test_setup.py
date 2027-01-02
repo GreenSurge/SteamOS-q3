@@ -36,6 +36,23 @@ class Setup(unittest.TestCase):
         self.assertTrue(setup.judge(GOOD.replace("there no", "there yes"), 100 * 10**9))
         self.assertTrue(setup.judge(""))
 
+    def test_too_warm(self):
+        """The fan is turned on before the installer stops, and only then."""
+        for heat, steps in (("330", ["facts"]), ("420", ["facts"]), ("421", ["facts", "cool"])):
+            done = []
+
+            class Headset:
+                def step(self, name, **more):
+                    done.append(name)
+                    return GOOD.replace("battery 80 330", f"battery 80 {heat}")
+            if len(steps) == 1:
+                setup.looked(Headset())
+            else:
+                with self.assertRaises(SystemExit) as said:
+                    setup.looked(Headset())
+                self.assertIn("42.1 C", str(said.exception))
+            self.assertEqual(done, steps)
+
     def test_new_files(self):
         patch = (pathlib.Path(setup.__file__).parent.parent / "patches" / "base.patch").read_text(encoding="utf-8", errors="replace")
         found = setup.new_files(patch)

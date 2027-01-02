@@ -2,8 +2,21 @@
 # Quest OS, root. "check": is everything ready to start SteamOS? "go": put SteamOS's startup into boot_a, restart. SteamOS puts Quest OS's back at once.
 H=/data/steamos; B=/dev/block/by-name/boot_a; U=/dev/block/by-name/userdata
 no() { echo "NO $*"; exit 1; }
+cool() {   # fan full and no fast charging until the battery is at 39 degrees, for 15 minutes at most
+  S=${SYS:-/sys}; L=${RUN:-/dev}/q3s-cooling; f=; n=0; c=$S/class/qcom-battery/restrict_chg
+  for d in $S/class/thermal/cooling_device*; do [ "$(cat $d/type 2>/dev/null)" = pwm-tach-fan0 ] && f=$d; done
+  [ -n "$f" ] && mkdir $L 2>/dev/null || return 0
+  trap '' HUP; was=$(cat $c 2>/dev/null); fan=$(cat $f/cur_state); top=$(cat $f/max_state); end=$(($(date +%s) + ${LIMIT:-900}))
+  while [ $(date +%s) -lt $end ] && [ "$(cat $S/class/power_supply/battery/temp)" -gt 390 ]; do
+    [ ! -e $c ] || echo 1 > $c
+    # Quest OS's heat service sets the fan several times a second: only setting it more often gets it to full (measured: 5300 rpm)
+    n=0; while [ $((n += 1)) -le 50 ]; do echo $top > $f/cur_state; sleep 0.02; done
+  done
+  [ -z "$was" ] || echo $was > $c; echo $fan > $f/cur_state; rmdir $L      # Quest OS decides again
+}
 sum() { sha256sum < "$1" | cut -c1-64; }
 [ "$(id -u)" = 0 ] || no "The app has no root. Allow it in Magisk."
+[ "$1" != cool ] || { ( cool & ) < /dev/null > /dev/null 2>&1; echo "OK"; exit 0; }   # the installer on the PC asks for this
 [ "$(getprop ro.boot.slot_suffix)" = _a ] || no "Quest OS runs from its other half after an update. SteamOS has to be set up again with the PC."
 if [ "$1" = back ]; then   # from the PC's rescue file: Quest OS's startup returns, but only over SteamOS's
   [ "$(sum $B)" = "$(cat $H/questos.sha)" ] && { echo "OK Quest OS's startup is in place already."; exit 0; }
@@ -23,7 +36,7 @@ $H/q3setup map $H/disk.img 2>/dev/null | cmp -s - $H/disk.map || no "SteamOS's s
 $H/q3disk check $H/disk.map $U > /dev/null 2>&1 || no "SteamOS's space is damaged."
 c=$(cat /sys/class/power_supply/battery/capacity); t=$(cat /sys/class/power_supply/battery/temp)
 [ "$c" -ge 15 ] || no "The battery is at $c %. Charge it to 15 % first."
-[ "$t" -le 420 ] || no "The headset is too warm ($((t / 10)) C). Let it cool down first."
+if [ "$t" -gt 420 ]; then ( cool & ) < /dev/null > /dev/null 2>&1; no "The headset is too warm ($((t / 10)) C). The fan is on full now. Take it off the charger and try again in a few minutes."; fi
 [ "$1" = go ] || { echo "OK Ready. Battery $c %, $((t / 10)) C"; exit 0; }
 [ -e $H/armed ] || no "Not switched on yet. Run the installer's last step on the PC."
 dd if=$H/start.img of=$B bs=1048576 conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches
