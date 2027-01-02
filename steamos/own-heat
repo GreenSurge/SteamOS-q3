@@ -1,13 +1,13 @@
 # hot: true when a sensor is at its limit, or when the battery's own gauge gives no reading. Then the headset restarts.
 # While SteamOS slows itself down by heat (q3cool: from 42 degrees at the gauge), the limits are the ones at which Quest OS shuts down
-# (vendor/etc/thermal_info_config.json), and for the gauge, for which it has none, 50 or what was chosen with "heat" (45 to 55). Without q3cool, or when it hangs, 45 as before.
+# (vendor/etc/thermal_info_config.json), and for the gauge, for which it has none, 55 or what was chosen with "heat" (45 to 55). Without q3cool, or when it hangs, 45 as before.
 # batt-virt-usr and surf-virt-usr need virtual_sensor.ko, which this image does not have; they count when they are there.
 zones=${zones:-/sys/class/thermal}
 slowed=${slowed:-/run/q3s/throttle}
 uptime=${uptime:-/proc/uptime}
 chosen() {
   stop=; { read -r stop < $slowed-stop; } 2>/dev/null
-  case $stop in 4[5-9]000|5[0-5]000) echo $stop;; *) echo 50000;; esac
+  case $stop in 4[5-9]000|5[0-5]000) echo $stop;; *) echo 55000;; esac
 }
 hot() {
   seen= now= fresh= gauge=45000 virt=45000 out=45000 soc=90000

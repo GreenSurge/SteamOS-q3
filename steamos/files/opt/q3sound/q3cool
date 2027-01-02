@@ -18,7 +18,7 @@ max=$(cat $fan/max_state) gmax=$(cat $gpu/max_state) want=0 n=0 level=0 calm=0 c
 
 choices() {   # from "heat" and the menu in VR: slow 40-50, stop 45-55 and at least 2 above slow, fan auto, cool, 1-3 (at least) or max,
   # cpu 0-10 and gpu 0-7: steps slower than full speed. Heat can only slow down further
-  local key value; slow_at=42 stop_at=50 fan_mode=auto cpu=0 gpu_steps=0
+  local key value; slow_at=42 stop_at=55 fan_mode=auto cpu=0 gpu_steps=0
   while read -r key value; do
     case "$key $value" in
       "slow "4[0-9]|"slow 50") slow_at=$value;; "stop "4[5-9]|"stop "5[0-5]) stop_at=$value;; "fan auto"|"fan cool"|"fan "[1-3]|"fan max") fan_mode=$value;;
