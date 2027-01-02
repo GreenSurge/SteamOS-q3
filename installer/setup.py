@@ -484,11 +484,27 @@ def bootloader(headset):
     stop("the headset did not show up in its bootloader.")
 
 
+def full_fan(image):
+    """The start image with the fan always on full: one word in its start line, of the same length. None: it does not know that word."""
+    first = image[:4096]
+    return first.replace(b"q3s_fan=auto", b"q3s_fan=full") + image[4096:] if first.count(b"q3s_fan=auto") == 1 else None
+
+
 def memory_start(headset, image):
     """fastboot boot: the image only goes into memory. This program knows no other fastboot command that sends something."""
-    serial = bootloader(headset)
-    if subprocess.run([headset.fastboot, "-s", serial, "boot", str(image)], timeout=180).returncode:
-        stop("the bootloader did not start it. Nothing was written.")
+    if getattr(headset, "fan", "auto") == "full":
+        loud = full_fan(pathlib.Path(image).read_bytes())
+        if loud:
+            image = WORK / "start-fan.img"
+            image.write_bytes(loud)
+        else:
+            print("This start cannot keep the fan on full yet. Run update first.")
+    try:
+        serial = bootloader(headset)
+        if subprocess.run([headset.fastboot, "-s", serial, "boot", str(image)], timeout=180).returncode:
+            stop("the bootloader did not start it. Nothing was written.")
+    finally:
+        (WORK / "start-fan.img").unlink(missing_ok=True)   # the Wi-Fi password can be in it
 
 
 def desktop():
@@ -526,7 +542,7 @@ def open_terminal(_):
     print(terminal.open_terminal())
 
 
-def try_out(_):
+def try_out(options):
     headset = Headset().one()
     same(headset)
     if not state().get("installed"):
@@ -535,6 +551,10 @@ def try_out(_):
     said = headset.root(f"sh {H}/switch.sh check", 120)
     if "OK " not in said:
         stop(said.strip())
+    if options.fan:
+        headset.step("fan", options.fan, script="switch.sh")
+    headset.fan = "full" if "FAN full" in headset.root(f"cat {H}/fan 2>/dev/null | sed 's/^/FAN /'") else "auto"
+    print(f"The fan in SteamOS: {'always on full' if headset.fan == 'full' else 'by the heat'}. Change it with --fan full or --fan auto, or in the SteamOS app.")
     print("The headset restarts into SteamOS, from memory. The startup is not changed. Holding power for 10 seconds always leads back to Quest OS.")
     ask("start")
     subprocess.run([headset.adb, "-s", headset.serial, "reboot", "bootloader"], check=True)
@@ -600,6 +620,7 @@ def main():
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("step", choices="check prepare install try enable terminal view update undo rescue remove".split())
     options.add_argument("--size", type=int, default=100, help="GB for SteamOS with its games (install), at least 40")
+    options.add_argument("--fan", choices=("full", "auto"), help="try: the fan in SteamOS always on full, or by the heat. Also counts for the SteamOS app")
     options.add_argument("--here", action="store_true", help="update: with this version, without asking GitHub")
     chosen = options.parse_args()
     if chosen.size < 40:

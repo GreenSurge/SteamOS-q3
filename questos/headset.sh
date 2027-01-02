@@ -58,7 +58,7 @@ unkeep)
 remove)
   [ "$(dd if=$B bs=4096 count=1 2>/dev/null | grep -c q3s_rootdev=dm-0)" = 0 ] || no "boot_a still holds SteamOS's start. Run the rescue first."
   chattr -i /data/steamos/disk.img 2>/dev/null
-  rm -f /data/steamos/armed /data/steamos/start.img /data/steamos/start.sha /data/steamos/questos.img /data/steamos/questos.sha /data/steamos/disk.map \
+  rm -f /data/steamos/armed /data/steamos/fan /data/steamos/start.img /data/steamos/start.sha /data/steamos/questos.img /data/steamos/questos.sha /data/steamos/disk.map \
     /data/steamos/disk.img /data/steamos/map.txt /data/steamos/written.txt /data/steamos/disk.ranges /data/steamos/q3disk /data/steamos/q3setup /data/steamos/switch.sh /data/steamos/headset.sh /data/steamos/disk.id /data/steamos/version
   rm -rf /data/steamos/before /data/steamos/before.new
   rmdir /data/steamos 2>/dev/null; sync; [ ! -e /data/steamos/disk.img ] || no "it could not be deleted"

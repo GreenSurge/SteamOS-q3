@@ -113,7 +113,7 @@ def start_image(base, parts, stock, found, userdata, boot):
     old = image.desktop, image.HERE, image.STEAMOS
     try:
         image.desktop, image.HERE = own, Here(image.HERE)
-        image.STEAMOS = image.STEAMOS.replace("q3s_rootdev=nbd0", "q3s_rootdev=dm-0") + " q3s_log=0"
+        image.STEAMOS = image.STEAMOS.replace("q3s_rootdev=nbd0", "q3s_rootdev=dm-0") + " q3s_log=0 q3s_fan=auto"
         text = "".join(f"{start} {length}\n" for start, length in found).encode()
         extra = image.graphics(base / "quest3" / "firmware")
         extra += [("lib/modules/own", b"", 0o40755), ("bin/q3disk", (parts / "q3disk").read_bytes(), 0o100755), ("etc/q3disk.map", text, 0o100644),

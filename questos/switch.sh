@@ -15,7 +15,15 @@ cool() {   # fan full and no fast charging until the battery is at 39 degrees, f
   [ -z "$was" ] || echo $was > $c; echo $fan > $f/cur_state; rmdir $L      # Quest OS decides again
 }
 sum() { sha256sum < "$1" | cut -c1-64; }
+start() {   # the start image. With the fan always on full, "auto" in its start line is "full": $at is where, in the first block
+  if [ -n "$at" ]; then head -c $at $H/start.img; printf full; tail -c +$((at + 5)) $H/start.img; else cat $H/start.img; fi
+}
 [ "$(id -u)" = 0 ] || no "The app has no root. Allow it in Magisk."
+case "$1 $2" in   # the fan in SteamOS: always on full, or by the heat. The app and the installer ask and set it
+  "fan ") [ "$(cat $H/fan 2>/dev/null)" = full ] && echo "FAN full" || echo "FAN auto"; exit 0;;
+  "fan full"|"fan auto") echo $2 > $H/fan; sync; echo "OK"; exit 0;;
+  fan*) no "fan full or fan auto";;
+esac
 [ "$1" != cool ] || { ( cool & ) < /dev/null > /dev/null 2>&1; echo "OK"; exit 0; }   # the installer on the PC asks for this
 [ "$(getprop ro.boot.slot_suffix)" = _a ] || no "Quest OS runs from its other half after an update. SteamOS has to be set up again with the PC."
 if [ "$1" = back ]; then   # from the PC's rescue file: Quest OS's startup returns, but only over SteamOS's
@@ -39,8 +47,14 @@ c=$(cat /sys/class/power_supply/battery/capacity); t=$(cat /sys/class/power_supp
 if [ "$t" -gt 420 ]; then ( cool & ) < /dev/null > /dev/null 2>&1; no "The headset is too warm ($((t / 10)) C). The fan is on full now. Take it off the charger and try again in a few minutes."; fi
 [ "$1" = go ] || { echo "OK Ready. Battery $c %, $((t / 10)) C"; exit 0; }
 [ -e $H/armed ] || no "Not switched on yet. Run the installer's last step on the PC."
-dd if=$H/start.img of=$B bs=1048576 conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches
-if [ "$(sum $B)" != "$(cat $H/start.sha)" ]; then
+at=; want=$(cat $H/start.sha)
+if [ "$(cat $H/fan 2>/dev/null)" = full ]; then
+  line=$(head -c 1580 $H/start.img | tail -c 1536 | tr -d '\000')      # the start line's place in every start image
+  case $line in *q3s_fan=auto*) line=${line%%q3s_fan=auto*}; at=$((44 + ${#line} + 8)); want=$(start | sha256sum | cut -c1-64);; esac
+  [ "$(start | wc -c)" = "$(wc -c < $H/start.img)" ] || { at=; want=$(cat $H/start.sha); }
+fi
+start | dd of=$B bs=1048576 conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches
+if [ "$(sum $B)" != "$want" ]; then
   for i in 1 2 3; do dd if=$H/questos.img of=$B bs=1048576 conv=fsync 2>/dev/null; sync; echo 3 > /proc/sys/vm/drop_caches; [ "$(sum $B)" = "$(cat $H/questos.sha)" ] && no "Writing failed, Quest OS's startup is back in place."; done
   no "DO NOT RESTART. Writing failed and Quest OS's startup could not be put back. Keep it on and follow docs/RESCUE.md on the PC."
 fi

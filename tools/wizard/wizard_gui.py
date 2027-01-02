@@ -635,7 +635,7 @@ fi
 """
 # The installer's own "try", only with another image for the memory start
 TRY_WITH = ("import sys; sys.path.insert(0, sys.argv[1]); import setup; start = setup.memory_start; image = sys.argv[2]; "
-            "setup.memory_start = lambda headset, _: start(headset, image); sys.argv = ['setup.py', 'try']; setup.main()")
+            "setup.memory_start = lambda headset, _: start(headset, image); sys.argv = ['setup.py', 'try', *sys.argv[3:]]; setup.main()")
 
 
 def wifi_problem(name, password):
@@ -724,10 +724,18 @@ def headset_wifi():
         return ""
 
 
+def headset_fan():
+    """Was "always on full" chosen for SteamOS's fan, here or in the app?"""
+    try:
+        return _adb("shell", "su -c 'cat /data/steamos/fan'").strip() == "full"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class WifiDialog(simpledialog.Dialog):
-    """result: None = cancelled, () = without, (name, password)"""
-    def __init__(self, parent, name):
-        self.start = name
+    """result: None = cancelled, () = without, (name, password). fan: always on full? None: these installer files cannot do that"""
+    def __init__(self, parent, name, fan=None):
+        self.start, self.fan = name, fan
         super().__init__(parent, "Wi-Fi for SteamOS")
 
     def body(self, master):
@@ -742,6 +750,10 @@ class WifiDialog(simpledialog.Dialog):
         self.password.grid(row=2, column=1, pady=3)
         ttk.Checkbutton(master, text="Show password", variable=self.shown,
                         command=lambda: self.password.configure(show="" if self.shown.get() else "\u2022")).grid(row=3, column=1, sticky="w")
+        if self.fan is not None:
+            self.full = tk.BooleanVar(value=self.fan)
+            ttk.Checkbutton(master, text="Fan always on full in SteamOS (louder, cooler)", variable=self.full,
+                            command=lambda: setattr(self, "fan", self.full.get())).grid(row=4, columnspan=2, sticky="w", pady=(10, 0))
         return self.password if self.start else self.name
 
     def buttonbox(self):
@@ -1279,12 +1291,21 @@ class WizardApp(tk.Tk):
             "changes except SteamOS's own). Holding power 10s always returns to Quest OS.\n\nStart the "
             "test boot now?"):
             return
-        wifi = WifiDialog(self, headset_wifi()).result
+        dialog = WifiDialog(self, headset_wifi(), headset_fan() if self._knows_fan() else None)
+        wifi, fan = dialog.result, dialog.fan
         if wifi is None:
             return
-        self._run_in_thread(lambda: self._try_flow(wifi))
+        self._run_in_thread(lambda: self._try_flow(wifi, fan))
 
-    def _try_flow(self, wifi=()):
+    def _knows_fan(self):
+        """Installer files before 0.6.7 have no --fan."""
+        try:
+            with open(self.installer_path(), encoding="utf-8") as f:
+                return '"--fan"' in f.read()
+        except OSError:
+            return False
+
+    def _try_flow(self, wifi=(), fan=None):
         self._log("\n" + "=" * 60 + "\nSTEP: try (test boot)\n" + "=" * 60 + "\n")
         work = os.path.join(self.repo_dir, "work")
         ours, program = os.path.join(work, "start-wifi.img"), None
@@ -1303,7 +1324,7 @@ class WizardApp(tk.Tk):
                           "Steam appears in the headset after some minutes. Sign in with the QR code and the Steam app on a phone.\n"
                           "No Steam after 10 minutes? Then the name or password was wrong: hold power 10 s and do the test boot again.\n\n")
             code = self._run_step(
-                "try", initial_feed="start", program=program,
+                "try", initial_feed="start", program=program, extra=() if fan is None else ("--fan", "full" if fan else "auto"),
                 prompt=("Did SteamOS start", "Test boot",
                         "Answer this at the very end, leave it open until then.\n\nDid SteamOS start, AND did Quest OS come back after a "
                         "restart?\n\nClick Yes only if BOTH worked.", "both worked"))

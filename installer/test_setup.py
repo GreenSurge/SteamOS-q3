@@ -65,6 +65,13 @@ class Setup(unittest.TestCase):
         self.assertNotIn("image/src/init/init", found)
         self.assertFalse([name for name in found if name.startswith("/") or ".." in name])
 
+    def test_fan_always_full(self):
+        image = b"ANDROID!" + b"x" * 40 + b"quest3_steamos=1 q3s_log=0 q3s_fan=auto" + bytes(5000) + b"q3s_fan=auto"
+        loud = setup.full_fan(image)
+        self.assertEqual(len(loud), len(image))
+        self.assertEqual(loud, image.replace(b"q3s_fan=auto", b"q3s_fan=full", 1))   # only in the start line
+        self.assertIsNone(setup.full_fan(image.replace(b" q3s_fan=auto", b"", 1)))   # a start from before 0.6.7
+
     def test_never_flashes(self):
         text = pathlib.Path(setup.__file__).read_text(encoding="utf-8")
         self.assertEqual(set(re.findall(r'headset\.fastboot, "-s", \w+(?:\[0\])?, "(\w+)"', text)), {"getvar", "boot"})

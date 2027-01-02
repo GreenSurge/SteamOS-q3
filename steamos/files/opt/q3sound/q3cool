@@ -5,10 +5,15 @@
 others=${others:-"surf-virt-usr 48000 52000
 batt-virt-usr 58000 63000
 soc-usr 89000 95000"}
-sys=${sys:-/sys} run=${run:-/run/q3s} chosen=${chosen:-/var/lib/q3s/heat} log=${log:-/dev/kmsg} up=${up:-/proc/uptime}
+sys=${sys:-/sys} run=${run:-/run/q3s} chosen=${chosen:-/var/lib/q3s/heat} log=${log:-/dev/kmsg} up=${up:-/proc/uptime} line=${line:-/proc/cmdline}
 seen=$run/choice-seen; T=$sys/class/thermal; gauge=$sys/class/power_supply/bq27z561-0/temp; c=$sys/class/qcom-battery/restrict_chg
 fan= gpu=; for f in $T/cooling_device*; do case "$(cat $f/type)" in pwm-tach-fan0) fan=$f;; thermal-devfreq-0) gpu=$f;; esac; done
 soc=; for f in $T/thermal_zone*; do [ "$(cat $f/type 2>/dev/null)" != soc-usr ] || soc=$f/temp; done; before=0 down=1
+# The kernel turns the fan off whenever its own sensors are cool, also while the battery is warm, and from 0 the fan starts anew. These sensors:
+own=(); for f in $T/thermal_zone*; do case "$(cat $f/type 2>/dev/null)" in *-fan) own+=($f);; esac; done; held=
+speed=$(echo $sys/devices/platform/vendor/*pwm-tach-fan/hwmon/hwmon*)
+always=; ! grep -q q3s_fan=full $line || always=1   # "fan always on full", chosen in Quest OS
+{ echo 500 > $speed/rpm_per_sec; [ -z "$always" ] || echo 9000 > $speed/silent_rpm; } 2>/dev/null   # 11 s to full, not 55. And full also with the screen off
 max=$(cat $fan/max_state) gmax=$(cat $gpu/max_state) want=0 n=0 level=0 calm=0 cpu=0 gpu_steps=0 
 
 choices() {   # from "heat" and the menu in VR: slow 40-50, stop 45-55 and at least 2 above slow, fan auto, cool, 1-3 (at least) or max,
@@ -20,6 +25,7 @@ choices() {   # from "heat" and the menu in VR: slow 40-50, stop 45-55 and at le
       "cpu "[0-9]|"cpu 10") cpu=$value;; "gpu "[0-7]) gpu_steps=$value;;
     esac
   done 2>/dev/null < $chosen
+  [ -z "$always" ] || fan_mode=max
   [ $stop_at -ge $((slow_at + 2)) ] || stop_at=$((slow_at + 2))
   full_at=$((slow_at + 7)); [ $full_at -lt $stop_at ] || full_at=$((stop_at - 1))
   limits="bq27z561-0 ${slow_at}000 ${full_at}000
@@ -32,6 +38,18 @@ air() {   # $1: the battery in tenths. The fan's step: 1 from 33 degrees, 2 from
   done
   [ $step -lt 4 ] && [ $step -le $max ] && [ $fan_mode != max ] || step=$max
   want=$step
+}
+hold() {   # $1: 1 = the kernel leaves the fan alone, 0 = it decides again
+  local f; [ "$held" != $1 ] || return 0
+  for f in "${own[@]}"; do [ $1 = 1 ] && echo disabled > $f/mode || echo enabled > $f/mode; done 2>/dev/null
+  held=$1; down=1
+}
+quiet() {   # does none of the kernel's sensors want the fan? It starts at 60 (chip), 42 (outside) and 45 degrees (battery). To take the fan back: 3 less
+  local f t type less=3000; [ "$held" != 1 ] || less=0
+  for f in "${own[@]}"; do
+    read -r t < $f/temp && read -r type < $f/type || return 1
+    case $type in surf*) [ $t -lt $((42000 - less)) ];; batt*) [ $t -lt $((45000 - less)) ];; *) [ $t -lt $((60000 - less)) ];; esac || return 1
+  done 2>/dev/null
 }
 wanted() {   # $1: added to every reading. How many of the ten steps the warmest sensor asks for
   local name from full z t s; most=0
@@ -54,7 +72,7 @@ slow() {   # $1: 0 is full speed. At 10 the processor is at 40 % of its steps, t
   done
   g=$((($1 * gmax * 8 / 10 + 5) / 10)); [ $g -ge $gpu_steps ] || g=$gpu_steps; [ "$(cat $gpu/cur_state)" = $g ] || echo $g > $gpu/cur_state
 }
-trap 'rm -f $run/throttle $run/throttle-stop $seen; cpu=0 gpu_steps=0; slow 0; exit 0' TERM INT
+trap 'rm -f $run/throttle $run/throttle-stop $seen; cpu=0 gpu_steps=0; slow 0; hold 0; echo 4000 > $speed/silent_rpm; exit 0' TERM INT
 
 while :; do
   if [ $((n++ % 10)) = 0 ] || [ $chosen -nt $seen ]; then   # a new choice counts at once
@@ -73,6 +91,7 @@ while :; do
     case $t in ''|*[!0-9]*) ;; *) [ ! -d $run ] || { echo ${stop_at}000 > $run/throttle-stop; read -r now _ < $up; echo ${now%.*} > $run/throttle; };; esac
   fi
   # the system may want more for the chip and is left alone. It does not turn the fan down again by itself: that is done here, once the chip is below 75
+  if [ $want = $max ] || { [ $want -gt 0 ] && quiet; }; then hold 1; else hold 0; fi   # full is all there is: nothing is lost
   now=$(cat $fan/cur_state); [ $want -ge $before ] || down=1; before=$want
   if [ "$now" -lt $want ]; then echo $want > $fan/cur_state
   elif [ $down = 1 ] && { [ -z "$soc" ] || [ "$(cat "$soc")" -lt 75000 ]; } 2>/dev/null; then down=0; [ "$now" -le $want ] || echo $want > $fan/cur_state; fi

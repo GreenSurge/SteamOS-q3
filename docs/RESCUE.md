@@ -20,7 +20,7 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | Quest OS is not marked as started well yet | Wait a minute, press "Check again" |
 | Quest OS's startup has changed | There was an update, or Magisk changed. Install again |
 | SteamOS's space has moved, or is damaged | Run `remove`, then install again |
-| The headset is too warm | SteamOS only starts below 42 °C at the battery. The fan goes to full by itself (since 0.6.4). Take the headset off, unplug the charger, leave it on, and try again in a few minutes |
+| The headset is too warm | SteamOS only starts below 42 °C at the battery. The fan goes to full by itself (since 0.6.4). For SteamOS itself you can choose "Fan always on full" in the SteamOS app (since 0.6.7). Take the headset off, unplug the charger, leave it on, and try again in a few minutes |
 | The battery is too low | Charge it |
 | DO NOT RESTART | Keep the headset on, plug it in, and run `sh /data/steamos/switch.sh back` as root over adb |
 

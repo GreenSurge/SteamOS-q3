@@ -137,6 +137,7 @@ for broken in (b"ANDROID!" + bytes(9000), b""):
 with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, "setup.py"), "w").write("import sys\ndef memory_start(h, i): print('image', i)\ndef main(): print(sys.argv); memory_start(1, 'start.img')\n")
     import subprocess; out = subprocess.run([sys.executable, "-c", w.TRY_WITH, d, "other.img"], capture_output=True, text=True).stdout; assert "image other.img" in out and "['setup.py', 'try']" in out, out
+    out = subprocess.run([sys.executable, "-c", w.TRY_WITH, d, "other.img", "--fan", "full"], capture_output=True, text=True).stdout; assert "['setup.py', 'try', '--fan', 'full']" in out, out; print("ok   the fan's choice reaches the installer")
 print("ok   Wi-Fi checks, and try starts the image with it")
 # updating
 import zipfile
@@ -246,4 +247,9 @@ for name, state, battery, yes, runs, words in (
     with mock.patch.object(w, "_adb", lambda *a, timeout=30: battery if "dumpsys" in a else df(1)), mock.patch.object(w, "messagebox") as box: box.askyesno.return_value = yes; w.WizardApp.on_update(app)
     assert len(started) == runs and words in "".join(log), (name, log); print("ok   Update button:", name)
     if box.askyesno.called: assert all(word in box.askyesno.call_args[0][1] for word in ("games, saves", "sign-in", "click Update again and it goes on")), name
+for fan, want in ((None, ()), (True, ("--fan", "full")), (False, ("--fan", "auto"))):
+    app = mock.Mock(); app.repo_dir = tempfile.mkdtemp(); app._run_step.return_value = 0; w.WizardApp._try_flow(app, (), fan); assert app._run_step.call_args[1]["extra"] == want, fan
+    with open(os.path.join(app.repo_dir, "setup.py"), "w") as f: f.write('add_argument("--fan"' if fan else "old")
+    app.installer_path = lambda: os.path.join(app.repo_dir, "setup.py"); assert w.WizardApp._knows_fan(app) is bool(fan)
+print("ok   Test boot: fan, and older installer files are not asked for it")
 print("ALL PASS")

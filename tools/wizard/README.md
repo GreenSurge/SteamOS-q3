@@ -10,6 +10,8 @@ A window around `installer/setup.py`: it checks the headset and the PC, download
 - Python 3.10 or newer, git, and adb with fastboot
 - WSL with Ubuntu (`wsl --install -d Ubuntu`), with 20 GB free. Missing tools inside Ubuntu are installed by the wizard
 
+**Test boot** also has **Fan always on full in SteamOS**: louder, but cooler. The choice also counts for the SteamOS app, where you can change it at any time.
+
 **Test boot** asks for your Wi-Fi and hands it to SteamOS, so SteamOS also gets online when the PC shows only black windows. The password goes into a temporary start image on your PC, which is deleted after the test boot, and into SteamOS's saved networks.
 
 **Tested:** the checks with made-up PCs and headsets, and handing over the Wi-Fi on one Quest 3. New and not tested much: read what it says before you click.
