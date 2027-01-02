@@ -40,7 +40,7 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | The ring stays for minutes | It gives up after 150 seconds and shows the desktop. The reason is in `/var/log/q3s/loading.txt` |
 | The left screen is black after sleep | Fixed in 0.5. Before that: restart, and leave automatic sleep off |
 | A game such as Beat Saber is upside down | Fixed in 0.5: SteamVR did not know a room |
-| The picture sticks to your head, the controllers do nothing | Head tracking is not running. `cat /run/quest3-tracking` in the terminal should say `ready` |
+| The picture sticks to your head, the controllers do nothing | Head tracking is not running. Update to 0.6.8 or newer first: before, it did not start on Quest 3 headsets with the AS5510 lens distance sensor. `cat /run/quest3-tracking` in the terminal should say `ready` |
 | The controllers move, but the buttons of one or both do nothing | Fixed in 0.6: some Touch Plus controllers call themselves by another type |
 | The window on the PC stays black ("waiting for the desktop") | The PC blocks the cable's network. `python installer/setup.py terminal`, then `wifi`: [INSTALL.md](INSTALL.md#the-first-start) |
 | The PC shows a new Ethernet adapter without an address | That is the cable to the headset. It only carries SteamOS's desktop to the PC (`setup.py try`), there is no internet on it. Since 0.6.1 the PC gets an address there |
