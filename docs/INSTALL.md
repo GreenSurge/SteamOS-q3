@@ -4,7 +4,7 @@ Read [DISCLAIMER.md](../DISCLAIMER.md) first. Plan about an hour, most of it wai
 
 ## You need
 
-- A **Quest 3** (not 3S) with an **unlocked bootloader** and **[Magisk](https://github.com/GreenSurge/SteamOS-q3/blob/main/docs/singularity-magisk-quest3.md)**, running from slot A.
+- A **Quest 3** (not 3S) with an **[unlocked bootloader](https://github.com/GoshaByte/Quest3Unlocker)** and **[Magisk](https://github.com/GreenSurge/SteamOS-q3/blob/main/docs/singularity-magisk-quest3.md)**, running from slot A.
 - Quest OS build **53145330037100520** or **53145330044500520**. Other builds are refused: the tracking helper only fits these.
 - **112 GB free** on the headset. With `--size 60` it is 72 GB, 40 is the least.
 - A PC with **about 40 GB free**, `adb` and `fastboot`, `git` and **Python 3.10 or newer**.
