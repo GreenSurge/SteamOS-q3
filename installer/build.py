@@ -121,9 +121,10 @@ def start_image(base, parts, stock, found, userdata, boot):
         def __truediv__(self, name):
             return parts / "picture" if self.name == "prebuilt" and name == "picture" else type(self)(super().__truediv__(name))
 
-    old = image.desktop, image.HERE, image.STEAMOS
+    old, theirs = (image.desktop, image.HERE, image.STEAMOS, image.text), image.text
     try:
         image.desktop, image.HERE = own, Here(image.HERE)
+        image.text = lambda name: plain(REPO / "steamos" / "own-heat") if name == "heat" else theirs(name)   # slow down first, restart later
         image.STEAMOS = image.STEAMOS.replace("q3s_rootdev=nbd0", "q3s_rootdev=dm-0") + " q3s_log=0 q3s_fan=auto"
         text = "".join(f"{start} {length}\n" for start, length in found).encode()
         extra = image.graphics(base / "quest3" / "firmware")
@@ -137,7 +138,7 @@ def start_image(base, parts, stock, found, userdata, boot):
                     extra.append((f"lib/modules/own/{name}", storage.driver(data, found, userdata, boot) if name == "ufs_qcom.ko" else data, 0o100644))
         made, _ = image.build(parts / "Image", parts / "modules.tar.gz", extra, parts / "q2gl.tar.gz")
     finally:
-        image.desktop, image.HERE, image.STEAMOS = old
+        image.desktop, image.HERE, image.STEAMOS, image.text = old
     return storage.start_image(made, stock)
 
 

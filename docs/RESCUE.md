@@ -45,4 +45,4 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | The window on the PC stays black ("waiting for the desktop") | The PC blocks the cable's network. `python installer/setup.py terminal`, then `wifi`: [INSTALL.md](INSTALL.md#the-first-start) |
 | The PC shows a new Ethernet adapter without an address | That is the cable to the headset. It only carries SteamOS's desktop to the PC (`setup.py try`), there is no internet on it. Since 0.6.1 the PC gets an address there |
 | A USB network adapter in the headset does nothing | Not supported: the USB port only works towards a PC. Use Wi-Fi |
-| It restarts by itself while playing | The battery reached 45 °C. Let it cool down, use 72 Hz, take the charger off |
+| It restarts by itself while playing | The battery got too hot: 45 °C before 0.6.8. Since 0.6.8 it slows down from 42 °C and restarts only at 50 °C. Let it cool down, use 72 Hz |

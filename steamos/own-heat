@@ -1,0 +1,37 @@
+# hot: true when a sensor is at its limit, or when the battery's own gauge gives no reading. Then the headset restarts.
+# While SteamOS slows itself down by heat (q3cool: from 42 degrees at the gauge), the limits are the ones at which Quest OS shuts down
+# (vendor/etc/thermal_info_config.json), and for the gauge, for which it has none, 50 or what was chosen with "heat" (45 to 55). Without q3cool, or when it hangs, 45 as before.
+# batt-virt-usr and surf-virt-usr need virtual_sensor.ko, which this image does not have; they count when they are there.
+zones=${zones:-/sys/class/thermal}
+slowed=${slowed:-/run/q3s/throttle}
+uptime=${uptime:-/proc/uptime}
+chosen() {
+  stop=; { read -r stop < $slowed-stop; } 2>/dev/null
+  case $stop in 4[5-9]000|5[0-5]000) echo $stop;; *) echo 50000;; esac
+}
+hot() {
+  seen= now= fresh= gauge=45000 virt=45000 out=45000 soc=90000
+  [ -f $slowed ] && { read -r now _ < $uptime; read -r fresh < $slowed; } 2>/dev/null
+  case $fresh in
+    ''|*[!0-9]*) ;;
+    *) now=$((${now%.*} - fresh)); [ $now -ge 0 ] && [ $now -le 30 ] && gauge=$(chosen) virt=65000 out=60000 soc=115000;;
+  esac
+  for z in $zones/thermal_zone*; do
+    name=
+    read -r name < $z/type || continue
+    case $name in
+      bq27z561-0) max=$gauge;; batt-virt-usr) max=$virt;; surf-virt-usr) max=$out;;
+      chg-usr) max=70000;; pcb1-usr|pcb2-usr|pcb3-usr) max=65000;; soc-usr) max=$soc;;
+      *) continue;;
+    esac
+    temp=
+    read -r temp < $z/temp || continue
+    case $temp in ''|*[!0-9]*) continue;; esac
+    [ "$temp" -ge 1000 ] && [ "$temp" -le 150000 ] || continue
+    [ "$temp" -ge $max ] && return 0
+    [ $name = bq27z561-0 ] && seen=1
+  done 2>/dev/null
+  [ -z "$seen" ] || return 1
+  name=bq27z561-0 temp="not readable"
+  return 0
+}
