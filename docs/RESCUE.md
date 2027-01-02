@@ -29,6 +29,8 @@ You need `work/backup/boot_a.img` from your installation. Someone else's will no
 | Message | What it means |
 | --- | --- |
 | SteamOS's space is gone or changed | Nothing was written. Quest OS starts by itself. Install again |
+| Checking the disk | SteamOS's disk did not open and is being checked. Leave the headset on, this can take some minutes |
+| SteamOS did not start, and a line such as "checksum verify failed" | SteamOS's disk does not open. What can be repaired safely was tried already, nothing else was changed. Send us a photo of the message: the second line is the reason. Hold power for 10 seconds to get back to Quest OS |
 | Quest OS's startup could not be put back | SteamOS starts anyway. **Do not restart.** Plug in the PC first, then follow step 2 |
 
 ## Other problems

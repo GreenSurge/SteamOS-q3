@@ -1,0 +1,40 @@
+# SteamOS's disk does not open: find out why, and repair only what can be repaired without guessing. Nothing but SteamOS's own disk is written.
+# A broken journal (btrfs's log tree): it is emptied, that loses the last seconds before the restart. A broken newest state: the one before, if all of it checks out.
+disk_mark() { echo "q3-disk: opening it" > /dev/kmsg; }   # before the first try: the reason is looked for behind this line
+disk_why() {   # the kernel's first reason, short enough for the screen
+  dmesg | awk '/q3-disk: opening it/ { said = ""; next } { said = said $0 "\n" } END { printf "%s", said }' | grep -E 'BTRFS (error|critical)|BTRFS.*(failed|corrupt|unsupported)|I/O error' | grep -v 'open_ctree failed' | head -n 1 | sed 's/^\[[^]]*\] *//; s/^BTRFS[^:]*: *//; s/^[a-z]*-*[0-9]* checksum/checksum/' | cut -c1-47
+}
+disk_tool() {   # $1: where the disk is open for reading, $2: a folder in memory. Takes SteamOS's own btrfs program and what it needs
+  ld=$(cd $1/usr/lib && ls ld-linux-*.so.* | head -n 1); [ -n "$ld" ] || return 1
+  mkdir -p $2/usr/bin $2/usr/lib $2/dev $2/proc; ln -s usr/lib $2/lib; ln -s usr/lib $2/lib64
+  cp $1/usr/bin/btrfs $2/usr/bin/ && cp -L $1/usr/lib/$ld $2/usr/lib/ || return 1
+  for lib in $(chroot $1 /usr/lib/$ld --list /usr/bin/btrfs | sed -n 's/.* => \([^ ]*\) .*/\1/p'); do cp -L $1$lib $2/usr/lib/ || return 1; done
+  cp -a $3 $2/dev/disk && chroot $2 /usr/bin/btrfs --version > /dev/null
+}
+disk_btrfs() { mount -t proc proc $t/proc; chroot $t /usr/bin/btrfs "$@" > $t/said 2>&1; tool=$?; umount $t/proc; return $tool; }
+disk_rescue() {   # $1: the disk, $2: where it belongs. 0: it is open again
+  t=/run/disk-rescue; mkdir -p $t; mount -t tmpfs tmpfs $t || return 1   # its own: programs and a device have to work in it
+  disk_repair $1 $2; tool=$?; umount $t; return $tool
+}
+disk_repair() {
+  disk_said=$(disk_why); [ -n "$disk_said" ] || disk_said="its index cannot be read"
+  log "RESCUE: $1 does not open: $disk_said"
+  done_=
+  if mount -t btrfs -o ro,rescue=nologreplay $1 $2 2>/dev/null; then
+    disk_tool $2 $t $1; tool=$?; umount $2; [ $tool = 0 ] || { log "RESCUE: no btrfs program"; return 1; }
+    log "RESCUE: only the journal is broken, emptying it"
+    dd if=$1 of=$t/super bs=4096 skip=16 count=1 2>/dev/null
+    disk_btrfs rescue zero-log /dev/disk || { log "RESCUE: $(tail -n 1 $t/said)"; return 1; }
+    mount -t btrfs -o rw,noatime $1 $2 && done_="journal emptied"
+  elif mount -t btrfs -o ro,rescue=usebackuproot,rescue=nologreplay $1 $2 2>/dev/null; then
+    disk_tool $2 $t $1; tool=$?; umount $2; [ $tool = 0 ] || { log "RESCUE: no btrfs program"; return 1; }
+    log "RESCUE: the newest state is broken, checking the one before"
+    dd if=$1 of=$t/super bs=4096 skip=16 count=1 2>/dev/null
+    [ ! -e /etc/quest3 ] || printf 'Checking the disk\nThis can take some minutes\n' > /run/quest3-message
+    disk_btrfs check --readonly --backup /dev/disk || { log "RESCUE: not written, the state before is broken too: $(grep -iE 'error|wrong|missing' $t/said | head -n 1)"; return 1; }
+    mount -t btrfs -o rw,noatime,usebackuproot $1 $2 && done_="went back one state"
+  fi
+  [ -n "$done_" ] || return 1
+  log "RESCUE: $1 is open again, $done_"
+  mkdir -p $2/var/lib/quest3/rescue; cp $t/super $2/var/lib/quest3/rescue/super; echo "$(date) $disk_said: $done_" >> $2/var/lib/quest3/rescue/log; sync
+}

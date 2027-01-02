@@ -22,6 +22,10 @@ TRACKING = {"island-inner.sh": "quest3s/island-inner.sh", "q2logd.py": "image/sr
 EDITS = (   # (file, before, after): the dual boot's changes to the base's start script
     ("init.q3s", b"in nbd*) R=$(getarg q3s_rootdev)", b"in nbd*|dm-*) R=$(getarg q3s_rootdev)"),
     ("init.q3s", b"\ninstall_userdata() {\n", b"\ninstall_userdata() {\n  log 'INSTALL: not in this image'; return 1\n"),
+    # a disk that does not open: steamos/own-rescue
+    ("init.q3s", b'  if mount -t btrfs -o rw,noatime "$ROOTDEV" /mnt/newroot 2>/dev/null || mount -t ext4',
+     b'  . /etc/q3-rescue; disk_mark\n  if mount -t btrfs -o rw,noatime "$ROOTDEV" /mnt/newroot 2>/dev/null || disk_rescue "$ROOTDEV" /mnt/newroot || mount -t ext4'),
+    ("init.q3s", b'fail "btrfs mount of $ROOTDEV failed (see kernel messages above)"', b'fail "${disk_said:-the disk does not open}"'),
     # the terminal is hidden: steamos/files/opt/q3look/terminal
     ("init.q3s", b"\nfails=0\nwhile [ $fails -lt 4 ]; do\n", b"\n[ -x /opt/q3look/terminal ] && while :; do sleep 3600; done   # the terminal is hidden: q3-terminal.service\nfails=0\nwhile [ $fails -lt 4 ]; do\n"),
     ("init.q3s", b"xsetroot -solid '#1060d0'", b"xsetroot -solid '#0a1020'"),
@@ -90,6 +94,7 @@ def start_image(base, parts, stock, found, userdata, boot):
         if not root.endswith(b"\n" + tail):
             raise ValueError("the base's start files have changed")
         files["etc/q3s"] = root[:-len(tail)] + plain(REPO / "steamos" / "own-files") + plain(REPO / "steamos" / "own-root"), mode
+        files["etc/q3-rescue"] = plain(REPO / "steamos" / "own-rescue"), 0o100644
         files["etc/steamos-start"] = plain(REPO / "steamos" / "own-start"), 0o100644
         for name, before, after in EDITS:
             data, mode = files[name]

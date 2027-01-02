@@ -16,6 +16,7 @@ A self-contained windowed front-end for the SteamOS-q3 installer.
       Install         = prepare + install
       Test boot       = try
       Enable app      = enable
+      Update          = update (then Test boot and Enable app again)
       Uninstall       = remove
 
 Build a windowed single-file exe on Windows (from the wizard folder):
@@ -210,7 +211,8 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def extract_zip(archive, dest):
+def extract_zip(archive, dest, kept=None):
+    """kept: a folder for what is replaced, when that should not be lost."""
     with zipfile.ZipFile(archive) as z:
         for item in z.infolist():
             if item.is_dir():
@@ -219,6 +221,10 @@ def extract_zip(archive, dest):
                 raise ValueError(f"unsafe path in zip: {item.filename}")
             out = os.path.join(dest, *item.filename.split("/"))
             os.makedirs(os.path.dirname(out), exist_ok=True)
+            if kept and os.path.isfile(out):
+                copy = os.path.join(kept, *item.filename.split("/"))
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                shutil.copyfile(out, copy)
             with open(out, "wb") as f:
                 f.write(z.read(item))
 
@@ -262,11 +268,126 @@ def bootstrap(repo_dir, log):
 
 
 # --------------------------------------------------------------------------
+# updating
+# --------------------------------------------------------------------------
+_newest = (0, None)
+
+
+def newest_version():
+    """The newest release's version, or None when GitHub does not answer. Every check
+    asks for it, and GitHub only answers 60 times an hour: kept for 10 minutes."""
+    global _newest
+    if _newest[1] is None or time.time() - _newest[0] > 600:
+        try:
+            _newest = time.time(), fetch_release()[0]
+        except Exception:  # noqa: BLE001
+            return None
+    return _newest[1]
+
+
+def older(one, other):
+    """True when both versions are known and the first is the older one. "" is 0.5 or older."""
+    if one is None or not other:
+        return False
+    try:
+        return _ver_tuple(one or "0") < _ver_tuple(other)
+    except ValueError:
+        return False
+
+
+def knows_update(installer):
+    """Installers before 0.6 have no "update"."""
+    try:
+        with open(installer, encoding="utf-8", errors="replace") as f:
+            return '"update": update' in f.read()
+    except OSError:
+        return False
+
+
+def replace_installer(repo_dir, log):
+    """The newest installer over one that cannot update itself. work/ stays, and so do copies of the old files."""
+    version, files = fetch_release()
+    name = f"SteamOS-q3-update-{version}.zip"
+    if name not in files:
+        raise ValueError(f"release {version} has no {name}")
+    tmp = os.path.join(repo_dir, "_download")
+    os.makedirs(tmp, exist_ok=True)
+    log(f"This installer is too old to update itself. Downloading {version}...\n")
+    download(*files[name], os.path.join(tmp, name), log)
+    extract_zip(os.path.join(tmp, name), repo_dir, kept=os.path.join(repo_dir, "work", "installer-before-" + version))
+
+
+class UpdateTalk:
+    """Answers the installer's questions during "update", and remembers what it said.
+
+    Each answer only goes out when its question is there. The installer starts itself
+    again after "download", with the same input: an answer given too early would be
+    swallowed by the first one."""
+    def __init__(self, newest=None):
+        self.newest, self.there, self.brings = newest, None, None
+        self.lines, self.refused, self.current, self.done = [], None, False, False
+
+    def __call__(self, line):
+        line = line.strip().removeprefix("> ")   # what comes after a question stands behind its "> "
+        self.lines.append(line)
+        got = re.fullmatch(r"On the headset: (.+?)\. This installer: (\S+)", line)
+        if got:
+            self.there, self.brings = "" if "older" in got[1] else got[1], got[2]
+        self.current = self.current or line == "This headset has this version already."
+        self.done = self.done or line.startswith("Updated. Next: try")
+        if line == 'Type "download" to go on, anything else stops.':
+            return "download"
+        if line == 'Type "update" to go on, anything else stops.':
+            # without GitHub the installer goes on with its own version, and that can be an older one
+            if older(self.brings, self.there) or older(self.brings, self.newest):
+                self.refused = (f"The newest version could not be downloaded, this PC only has {self.brings}. "
+                                "Nothing was changed. Check the internet connection, then click Update again.")
+                return ""
+            return "update"
+        return None
+
+    def stopped(self):
+        """The installer's own reason, without the word before it."""
+        at = next((i for i, line in enumerate(self.lines) if line.startswith("STOPPED:")), None)
+        return "" if at is None else "\n".join(self.lines[at:]).removeprefix("STOPPED:").strip()
+
+    def half_done(self):
+        """Interrupted between the new start and its checksum: only "undo" leads on from there."""
+        said = self.stopped()
+        return "A startup file is damaged" in said and "Was an update interrupted?" in said
+
+    def problem(self):
+        """Why it did not finish, in words for a window."""
+        said = self.stopped()
+        warm = re.search(r"too warm(?: \(([\d.]+) C\))?", said)
+        if self.refused:
+            return self.refused
+        if warm:
+            return ("The headset is too warm" + (f": {warm[1]} C" if warm[1] else "") + f". It must be {WARMEST:.0f} C or less.\n\n"
+                    + ("Its fan is on full now, leave the headset on. " if "fan is on" in said else "")
+                    + "Take it off your head, lay it down with nothing on it, and click Update again in a few minutes.")
+        if said:
+            return said + ("" if "needs a new installation" in said else "\n\nWhen that is solved, click Update again. Games, saves and the sign-in are still there.")
+        return "The update was interrupted. Check the cable, then click Update again: it goes on."
+
+
+# --------------------------------------------------------------------------
 # adb helpers
 # --------------------------------------------------------------------------
 def _adb(*args, timeout=30):
     return subprocess.run(["adb", *args], capture_output=True, text=True,
                           check=False, timeout=timeout, **_no_window()).stdout
+
+
+def headset_version():
+    """SteamOS-q3's version on the headset. "": 0.5 or older, they did not write it down. None: not readable."""
+    try:
+        said = _adb("shell", "su", "-c", f"'cat {STEAMOS_DIR}/version 2>/dev/null; echo; echo END'").split()
+    except Exception:  # noqa: BLE001
+        return None
+    if said == ["END"]:
+        return ""
+    return said[0] if len(said) == 2 and said[1] == "END" and re.fullmatch(r"\d+(\.\d+)+", said[0]) else None
 
 
 def headset_state():
@@ -409,9 +530,9 @@ def linux_lacks(log):
     return lacks
 
 
-def pc_lacks(log=lambda text: None):
+def pc_lacks(log=lambda text: None, linux=True):
     """What the installer needs on this PC besides adb and Python. Without WSL,
-    Windows would wait for an answer that nobody sees."""
+    Windows would wait for an answer that nobody sees. An update needs no Linux."""
     lacks = []
     log("  git ... ")
     if shutil.which("git"):
@@ -419,7 +540,7 @@ def pc_lacks(log=lambda text: None):
     else:
         log("NO\n")
         lacks.append("git is missing. Install it from https://git-scm.com/download/win and start this program again.")
-    if sys.platform != "win32":
+    if sys.platform != "win32" or not linux:
         return lacks
     log("  WSL (Linux for Windows) ... ")
     code, said = ask_program(["wsl", "-l", "-q"], 20)
@@ -652,8 +773,8 @@ class WizardApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("SteamOS-q3 Setup")
-        self.geometry("720x620")
-        self.minsize(600, 520)
+        self.geometry("800x620")
+        self.minsize(800, 520)   # all buttons in one row
 
         self.repo_dir = resolve_repo()
         self.log_queue = queue.Queue()
@@ -709,6 +830,7 @@ class WizardApp(tk.Tk):
                 ("install", "Install SteamOS", self.on_install),
                 ("try", "Test boot", self.on_try),
                 ("enable", "Enable app", self.on_enable),
+                ("update", "Update", self.on_update),
                 ("remove", "Uninstall", self.on_remove)]:
             self.btn[key] = ttk.Button(btns, text=text, command=cmd)
             self.btn[key].pack(side="left", padx=(0, 6))
@@ -772,7 +894,14 @@ class WizardApp(tk.Tk):
         base = {"connected": "Connected", "unlocked": "Unlocked",
                 "rooted": "Rooted", "steamos": "SteamOS installed"}
         for k, text in base.items():
-            self.lbl[k].configure(text=f"{text}:  {words[self.state[k]]}")
+            more = ""
+            if k == "steamos" and self.state[k]:
+                more = f"   (version {self._words(self.state.get('version'))}, newest {self.state.get('newest') or 'unknown'})"
+            self.lbl[k].configure(text=f"{text}:  {words[self.state[k]]}{more}")
+
+    @staticmethod
+    def _words(version):
+        return "unknown" if version is None else version or "0.5 or older"
 
     def _refresh_buttons(self):
         st = self.state
@@ -794,6 +923,7 @@ class WizardApp(tk.Tk):
         en("try", ready and files and installed)
         en("enable", ready and files and installed)
         en("remove", ready and files and installed)
+        en("update", ready and installed)   # gets the installer itself when it is missing
 
     def _set_busy(self, busy):
         self.busy = busy
@@ -816,6 +946,8 @@ class WizardApp(tk.Tk):
 
     def _check(self):
         st = headset_state()
+        if st["steamos"] is True:
+            st["version"], st["newest"] = headset_version(), newest_version()
         self.state = st
         self.after(0, self._set_labels)
         if st.get("missing"):
@@ -856,12 +988,21 @@ class WizardApp(tk.Tk):
             if not self.have_installer():
                 self._log("Click \u201cDownload files\u201d to fetch SteamOS-q3 from GitHub.\n")
             elif st["steamos"] is True:
-                self._log("SteamOS IS installed. You can Test boot, Enable the app, or Uninstall.\n")
+                self._log("SteamOS IS installed. You can Test boot, Enable the app, Update, or Uninstall.\n")
             elif st["steamos"] is False:
                 self._log("SteamOS is NOT installed yet. Click Install SteamOS.\n")
                 found = room_and_heat()
                 if None not in found.values():
                     self._log(f"Free in the headset: {found['free']:.0f} GB, battery {found['level']:.0f} %, {found['heat']:.1f} C.\n")
+            if st["steamos"] is True:
+                there, newest = st["version"], st["newest"]
+                if newest is None:
+                    self._log("The newest version could not be read from GitHub.\n")
+                elif older(there, newest):
+                    self._log(f"An update is there: {newest}, the headset has {self._words(there)}. Click Update. "
+                              "Games, saves and the sign-in stay.\n")
+                elif there:
+                    self._log(f"The headset has the newest version already ({there}).\n")
 
     def _prereqs(self):
         self._log("\nTwo one-time things must be done FIRST, by you:\n"
@@ -934,7 +1075,8 @@ class WizardApp(tk.Tk):
                       "Check your internet connection and try again.\n")
 
     # ---- step runner -----------------------------------------------------
-    def _run_step(self, command, initial_feed=None, prompt=None, extra=(), program=None):
+    def _run_step(self, command, initial_feed=None, prompt=None, extra=(), program=None, talk=None):
+        """talk: gets every line, what it returns is typed."""
         installer = self.installer_path()
         if not os.path.isfile(installer):
             self._log("\nERROR: installer not found. Click \u201cDownload files\u201d first.\n")
@@ -974,6 +1116,9 @@ class WizardApp(tk.Tk):
                     _, title, message, yes_phrase = prompt
                     say(yes_phrase if self._ask_main(title, message) else "")
                     prompt = None
+                answer = talk(line) if talk else None
+                if answer is not None:
+                    say(answer)
             try:
                 proc.stdin.close()
             except Exception:  # noqa: BLE001
@@ -1179,6 +1324,73 @@ class WizardApp(tk.Tk):
         self._run_in_thread(lambda: self._simple_step(
             "enable", FLASH, "Enabled. Open the SteamOS app in the headset; keep "
             "the cable in the first time."))
+
+    def on_update(self):
+        there, newest = self.state.get("version"), self.state.get("newest")
+        if there and newest and not older(there, newest):
+            self._log(f"\nThe headset has the newest version already ({there}).\n")
+            messagebox.showinfo("Update", f"The headset has the newest version already ({there}).\n\n"
+                                "Was it updated just now? Then do Test boot and Enable app, if you have not yet.")
+            return
+        level = room_and_heat()["level"]   # the heat is the installer's: it also turns the fan on
+        if level is not None and level < EMPTIEST:
+            why = f"The battery is at {level:.0f} %, it must be {EMPTIEST} % or more. Charge it first."
+            self._log(f"\nNot updating yet:\n  - {why}\nThen click Update again.\n")
+            messagebox.showwarning("Update", why)
+            return
+        if not messagebox.askyesno(
+            "Update SteamOS",
+            f"On the headset: {self._words(there)}\nNewest: {newest or 'unknown, GitHub did not answer'}\n\n"
+            "This downloads the newest version and puts it onto the headset. Your games, saves, the Steam "
+            "sign-in and Wi-Fi stay. Keep the headset plugged in and in Quest OS.\n\n"
+            "If it is interrupted, click Update again and it goes on.\n\n"
+            "Afterwards do Test boot and Enable app once more: until then the SteamOS app in the headset "
+            "is switched off.\n\nUpdate now?"):
+            return
+        self._run_in_thread(lambda: self._update_flow(newest))
+
+    def _update_flow(self, newest=None):
+        def tell(why):
+            self._log(f"\nNot updated:\n{why}\n")
+            self.after(0, lambda: messagebox.showwarning("Update", why))
+        self._log("\n" + "=" * 60 + "\nSTEP: update\n" + "=" * 60 + "\n")
+        if not self._ensure_deps():
+            tell("The Python packages the installer needs are missing, see the text in the window.")
+            return
+        lacks = pc_lacks(self._log, linux=False)
+        if lacks:
+            tell("\n".join(lacks))
+            return
+        try:
+            if not self.have_installer():
+                bootstrap(self.repo_dir, self._log)
+            elif not knows_update(self.installer_path()):
+                replace_installer(self.repo_dir, self._log)
+        except Exception as e:  # noqa: BLE001
+            tell(f"The download failed: {e}\n\nCheck the internet connection, then click Update again.")
+            return
+        talk = UpdateTalk(newest)
+        code = self._run_step("update", talk=talk)
+        if code != 0 and talk.half_done():
+            if not self._ask_main("Update", "The last update was interrupted in the middle of a file. The version before it has to be "
+                                  "put back first, then the update starts again. Games, saves and the sign-in stay.\n\nGo on?"):
+                self._log("\nNot updated. Click Update again to go on.\n")
+                return
+            talk = UpdateTalk(newest)
+            if self._run_step("undo", initial_feed="undo", talk=talk) != 0:
+                tell("The version before is not back yet, do not start SteamOS now.\n\n" + talk.problem())
+                return
+            talk = UpdateTalk(newest)
+            code = self._run_step("update", talk=talk)
+        if code == 0 and talk.current:
+            self._log("\nNothing to update, the headset has this version already.\n")
+        elif code == 0 and talk.done:
+            self._log("\nUpdated. Next: Test boot, then Enable app. In Test boot choose \u201cWi-Fi is set up already\u201d.\n")
+            self.after(0, lambda: messagebox.showinfo(
+                "Update", "The update is on the headset.\n\nNext: click Test boot and choose \u201cWi-Fi is set up already\u201d. "
+                "When SteamOS has started and Quest OS is back, click Enable app."))
+        else:
+            tell(talk.problem())
 
     def on_remove(self):
         if not messagebox.askyesno(

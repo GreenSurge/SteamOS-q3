@@ -4,18 +4,20 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wizard_gui as w
 
-def check(missing=(), python="py", devices="", su="uid=0(root)", locked="0", there="yes", fail=None):
+def check(missing=(), python="py", devices="", su="uid=0(root)", locked="0", there="yes", fail=None, version="0.6.3\n\nEND\n", newest="0.6.4", files=True):
     def adb(*a, timeout=30):
         if fail: raise fail
         if a[0] == "devices": return "List of devices attached\n" + devices
+        if "/version" in a[-1]: return version
         return locked if "getprop" in a else su if a[-1] == "id" else there
     log, app = [], mock.Mock()
-    app.have_installer = lambda: True; app._log = log.append; app.busy = False; app.after = lambda ms, f: f()
-    app.btn = {k: mock.Mock() for k in "check files view install try enable remove".split()}
+    app.have_installer = lambda: files; app._log = log.append; app._words = w.WizardApp._words; app._set_labels = lambda: w.WizardApp._set_labels(app); app.lbl = {k: mock.Mock() for k in "connected unlocked rooted steamos".split()}; app.busy = False; app.after = lambda ms, f: f()
+    app.btn = {k: mock.Mock() for k in "check files view install try enable remove update".split()}
     app._prereqs = lambda: w.WizardApp._prereqs(app); app._check = lambda: w.WizardApp._check(app)
     app._set_busy = lambda b: w.WizardApp._refresh_buttons(app)
-    with mock.patch.object(w, "find_tools", lambda: list(missing)), mock.patch.object(w, "python_cmd", lambda: python), mock.patch.object(w, "_adb", adb):
+    with mock.patch.object(w, "find_tools", lambda: list(missing)), mock.patch.object(w, "python_cmd", lambda: python), mock.patch.object(w, "_adb", adb), mock.patch.object(w, "newest_version", lambda: newest):
         w.WizardApp._check_worker(app)
+    log.append("\nLABEL " + app.lbl["steamos"].configure.call_args[1]["text"] if app.lbl["steamos"].configure.called else "")
     return "".join(log), {k for k, b in app.btn.items() if b.configure.call_args[1]["state"] == "normal"}
 
 OK, always = "1WMHH\tdevice\n", {"check", "files"}
@@ -31,10 +33,16 @@ for name, args, words, on in (
     ("lock unknown", dict(devices=OK, locked=""), "Could not read", always | {"view"}),
     ("no root", dict(devices=OK, su="denied"), "Root (Singularity Magisk) not detected", always | {"view"}),
     ("ready", dict(devices=OK, there="no"), "Click Install SteamOS", always | {"view", "install"}),
-    ("installed", dict(devices=OK), "SteamOS IS installed", always | {"view", "try", "enable", "remove"})):
+    ("installed", dict(devices=OK), "SteamOS IS installed", always | {"view", "try", "enable", "remove", "update"}),
+    ("installed, without the installer", dict(devices=OK, files=False), "An update is there: 0.6.4", always | {"update"}),
+    ("installed, an update is there", dict(devices=OK), "SteamOS installed:  yes   (version 0.6.3, newest 0.6.4)", always | {"view", "try", "enable", "remove", "update"}),
+    ("installed, very old", dict(devices=OK, version="\nEND\n"), "the headset has 0.5 or older. Click Update", always | {"view", "try", "enable", "remove", "update"}),
+    ("installed, version not readable", dict(devices=OK, version="su: denied"), "(version unknown, newest 0.6.4)", always | {"view", "try", "enable", "remove", "update"}),
+    ("installed, newest already", dict(devices=OK, version="0.6.4\n\nEND\n"), "has the newest version already (0.6.4)", always | {"view", "try", "enable", "remove", "update"}),
+    ("installed, GitHub silent", dict(devices=OK, newest=None), "could not be read from GitHub", always | {"view", "try", "enable", "remove", "update"})):
     said, got = check(**args)
     assert words in said, (name, said); assert got == on, (name, got)
-    assert ("is unlocked and rooted" in said) == (name in ("only fastboot missing", "no python", "ready", "installed")), (name, said)
+    assert ("is unlocked and rooted" in said) == (name in ("only fastboot missing", "no python", "ready") or name.startswith("installed")), (name, said)
     print("ok  ", name)
 for sub in ("", "platform-tools", os.path.join("platform-tools-latest-windows", "platform-tools")):   # next to the exe, unpacked in each usual way
     with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"PATH": "", "LOCALAPPDATA": d, "SystemDrive": d}), mock.patch.object(w, "base_dir", lambda: d), mock.patch("os.path.expanduser", lambda p: d):
@@ -130,4 +138,112 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, "setup.py"), "w").write("import sys\ndef memory_start(h, i): print('image', i)\ndef main(): print(sys.argv); memory_start(1, 'start.img')\n")
     import subprocess; out = subprocess.run([sys.executable, "-c", w.TRY_WITH, d, "other.img"], capture_output=True, text=True).stdout; assert "image other.img" in out and "['setup.py', 'try']" in out, out
 print("ok   Wi-Fi checks, and try starts the image with it")
+# updating
+import zipfile
+for one, other, is_older in (("0.6.3", "0.6.4", True), ("0.6.4", "0.6.4", False), ("0.6.10", "0.6.9", False), ("", "0.6", True), (None, "0.6.4", False), ("0.6.3", None, False), ("odd", "0.6.4", False)): assert w.older(one, other) == is_older, (one, other)
+with mock.patch.object(w, "_newest", (0, None)), mock.patch.object(w, "fetch_release", side_effect=[OSError("offline"), ("0.6.4", {}), AssertionError("asked again")]): assert [w.newest_version() for _ in range(3)] == [None, "0.6.4", "0.6.4"]
+WARM = "STOPPED: this headset is not ready:\n  - the headset is too warm (43.1 C). Its fan is on full now: leave it on, take it off your head, and try again in a few minutes"
+HALF = "STOPPED: NO A startup file is damaged.\nWas an update interrupted? Then run undo, and update again."
+# the installer's own questions and words, from a real one (also its "update", "undo") when it is here
+released = os.path.join(os.path.dirname(os.path.abspath(w.__file__)), "..", "..", "installer", "setup.py")
+if os.path.exists(released):
+    text = open(released, encoding="utf-8").read(); assert w.knows_update(released)
+    for words in ('Type "{phrase}" to go on, anything else stops.', 'ask("download")', 'ask("update")', 'ask("undo")', "}. This installer: {VERSION}", 'print("This headset has this version already.")', 'print("Updated. Next: try, then enable")', "Was an update interrupted?", r'f"\nSTOPPED: {text}"', "too warm ({int(", "Its fan is on full now"): assert words in text, words
+    print("ok   the released installer still says what Update listens for")
+# a pretend installer: replaces itself after "download", starts itself again with sys.executable, asks for "update"
+RENEW = """import os, subprocess, sys
+step, here = sys.argv[1], os.path.abspath(__file__)
+def ask(phrase):
+    print(f'\\nType "{phrase}" to go on, anything else stops.')
+    try: said = input("> ").strip()
+    except EOFError: said = ""
+    if said != phrase: raise SystemExit("\\nSTOPPED: nothing was changed.")
+if step != "update": raise SystemExit("\\nSTOPPED: wrong step")
+print("This installer: 0.6.3")
+if %r:
+    print("GitHub could not be asked (offline). Going on with 0.6.3."); there, mine = "0.6.4", "0.6.3"
+    print(f"On the headset: {there}. This installer: {mine}"); ask("update"); print("DOWNGRADED"); raise SystemExit(0)
+print("Newest on GitHub: 0.6.4\\n\\nnotes: type \\"update\\"\\n"); ask("download")
+open(here, "w").write(open(here + ".next").read())
+raise SystemExit(subprocess.run([sys.executable, here, "update", "--here"]).returncode)
+# "update": update
+"""
+NEXT = """import os, sys
+print("python is", sys.executable, sys.argv[1:])
+def ask(phrase):
+    print(f'\\nType "{phrase}" to go on, anything else stops.')
+    try: said = input("> ").strip()
+    except EOFError: said = ""
+    if said != phrase: raise SystemExit("\\nSTOPPED: nothing was changed.")
+half = os.path.join(os.path.dirname(os.path.abspath(__file__)), "half")
+if sys.argv[1] == "undo": ask("undo"); os.remove(half); print("The old start is back. Next: try, then enable"); raise SystemExit(0)
+if os.path.exists(half): raise SystemExit("\\n" + %r)
+print("On the headset: %s. This installer: 0.6.4")
+if %r: raise SystemExit("\\n" + %r)
+if "%s" == "0.6.4": print("This headset has this version already."); raise SystemExit(0)
+ask("update"); print("Updated. Next: try, then enable")
+# "update": update
+"""
+def update(renew=True, offline=False, there="0.6.3", stops="", half=False, yes=True, newest="0.6.4", first=None, lacks=(), repo=None):
+    """Update with a real child, as the exe does it: sys.executable is the exe. -> (log, windows, questions)"""
+    log, shown, asked, app = [], [], [], mock.Mock(); d = repo or tempfile.mkdtemp(); os.makedirs(os.path.join(d, "installer"), exist_ok=True); path = os.path.join(d, "installer", "setup.py")
+    new = NEXT % (HALF, there, stops, stops, there)
+    if not repo:
+        open(path, "w").write(first if first is not None else RENEW % offline if renew else new); open(path + ".next", "w").write(new)
+        if half: open(os.path.join(d, "installer", "half"), "w").close()
+    app.repo_dir = d; app.installer_path = lambda: path; app._log = log.append; app.after = lambda ms, f: f(); app._ensure_deps = lambda: True; app.have_installer = lambda: os.path.isfile(path)
+    app._ask_main = lambda *a: asked.append(a[1]) or yes; app._run_step = lambda *a, **k: w.WizardApp._run_step(app, *a, **k)
+    with mock.patch.object(w, "python_cmd", lambda: REAL), mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", os.path.join(d, "SteamOS-q3-Setup.exe")), \
+            mock.patch.object(w, "pc_lacks", lambda log, linux=True: list(lacks) if not linux else ["asked for WSL"]), mock.patch.object(w, "messagebox") as box:
+        box.showwarning.side_effect = box.showinfo.side_effect = lambda title, text: shown.append(text)
+        w.WizardApp._update_flow(app, newest)
+    if not repo: shutil.rmtree(d)
+    return "".join(log), shown, asked
+REAL = sys.executable
+with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "executable", r"C:\x\SteamOS-q3-Setup.exe"), mock.patch.object(w, "_python", None):
+    assert w.python_cmd() and os.path.basename(w.python_cmd()).lower().startswith("python") and w.python_works(w.python_cmd()); print("ok   the exe runs the installer with a real Python, never with itself")
+for name, args, words, window, no in (
+    ("older installer: renews itself, starts again, goes on", dict(), f"python is {REAL} ['update', '--here']", "The update is on the headset", "STOPPED"),
+    ("newest installer, headset old", dict(renew=False), "Updated. Next: Test boot", "The update is on the headset", "STOPPED"),
+    ("headset from 0.5 or older", dict(there="0.5 or older"), "Updated. Next: Test boot", "The update is on the headset", "STOPPED"),
+    ("newest already", dict(renew=False, there="0.6.4"), "has this version already", None, "Updated"),
+    ("too warm", dict(stops=WARM), "Not updated", "too warm: 43.1 C. It must be 42 C or less.\n\nIts fan is on full now", "Updated."),
+    ("too warm, older words", dict(stops="STOPPED: this headset is not ready:\n  - the headset is too warm, let it cool down"), "Not updated", "The headset is too warm. It must be", "fan is on"),
+    ("another stop", dict(stops="STOPPED: No root. Magisk has to be installed"), "Not updated", "No root. Magisk has to be installed\n\nWhen that is solved, click Update again", "Updated."),
+    ("offline with an older installer: no downgrade", dict(offline=True), "Not updated", "this PC only has 0.6.3. Nothing was changed", "DOWNGRADED"),
+    ("offline, newest unknown: no downgrade", dict(offline=True, newest=None), "Not updated", "this PC only has 0.6.3. Nothing was changed", "DOWNGRADED"),
+    ("interrupted in the middle of a file", dict(renew=False, half=True), "The old start is back", "The update is on the headset", "Not updated"),
+    ("the same, said no", dict(renew=False, half=True, yes=False), "Not updated", None, "old start is back"),
+    ("the program just ended", dict(first="import os; os._exit(7)  # \"update\": update"), "Not updated", "was interrupted. Check the cable, then click Update again", "Updated."),
+    ("no git", dict(lacks=["git is missing."]), "Not updated", "git is missing.", "This installer")):
+    said, shown, asked = update(**args)
+    assert words in said and no not in said and (not shown if window is None else len(shown) == 1 and window in shown[0]), (name, said, shown); assert bool(asked) == bool(args.get("half")), asked; print("ok   update:", name)
+# an installer from before 0.6 (no "update"), and none at all
+def release(d):
+    name = os.path.join(d, "up.zip")
+    with zipfile.ZipFile(name, "w") as z: z.writestr("installer/setup.py", NEXT % (HALF, "0.5 or older", "", "", "0.5 or older")); z.writestr("VERSION", "0.6.4\n")
+    return lambda url, sha, size, dest, log: shutil.copyfile(os.path.join(d, "parts.zip") if "parts" in dest else name, dest)
+for name, old in (("installer older than 0.6", "print('0.5')"), ("no installer on this PC", None)):
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as repo:
+        get = release(d)
+        with zipfile.ZipFile(os.path.join(d, "parts.zip"), "w") as z: [z.writestr(p, "x") for p in w.PARTS]
+        if old: os.makedirs(os.path.join(repo, "installer")); open(os.path.join(repo, "installer", "setup.py"), "w").write(old); os.makedirs(os.path.join(repo, "work")); open(os.path.join(repo, "work", "state.json"), "w").write("{}")
+        with mock.patch.object(w, "fetch_release", lambda: ("0.6.4", {"SteamOS-q3-update-0.6.4.zip": ("u", "", 1), "SteamOS-q3-parts-0.6.4.zip": ("p", "", 1)})), mock.patch.object(w, "download", get): said, shown, _ = update(repo=repo)
+        assert "Updated. Next" in said and len(shown) == 1, (said, shown)
+        if old: assert open(os.path.join(repo, "work", "installer-before-0.6.4", "installer", "setup.py")).read() == old and os.path.exists(os.path.join(repo, "work", "state.json"))
+        else: assert os.path.exists(os.path.join(repo, "work", "parts", "Image"))
+        print("ok   update:", name)
+with tempfile.TemporaryDirectory() as d:
+    os.makedirs(os.path.join(d, "installer")); open(os.path.join(d, "installer", "setup.py"), "w").write("print('0.5')")
+    with mock.patch.object(w, "fetch_release", side_effect=OSError("offline")): said, shown, _ = update(repo=d)
+    assert "download failed: offline" in shown[0] and "Updated" not in said; print("ok   update: old installer and offline")
+# the button itself
+for name, state, battery, yes, runs, words in (
+    ("goes on", ("0.6.3", "0.6.4"), batt(300), True, 1, ""), ("warm is left to the installer, it turns the fan on", ("0.6.3", "0.6.4"), batt(440), True, 1, ""), ("no space is no problem", ("0.6.3", "0.6.4"), batt(300, 50), True, 1, ""),
+    ("current already", ("0.6.4", "0.6.4"), batt(300), True, 0, "newest version already (0.6.4)"), ("newer than GitHub", ("0.6.5", "0.6.4"), batt(300), True, 0, "newest version already (0.6.5)"), ("battery low", ("0.6.3", "0.6.4"), batt(300, 49), True, 0, "at 49 %"),
+    ("said no", ("0.6.3", "0.6.4"), batt(300), False, 0, ""), ("nothing readable", (None, None), "", True, 1, "")):
+    app, log, started = mock.Mock(), [], []; app.state = dict(zip(("version", "newest"), state)); app._log = log.append; app._words = w.WizardApp._words; app._run_in_thread = started.append
+    with mock.patch.object(w, "_adb", lambda *a, timeout=30: battery if "dumpsys" in a else df(1)), mock.patch.object(w, "messagebox") as box: box.askyesno.return_value = yes; w.WizardApp.on_update(app)
+    assert len(started) == runs and words in "".join(log), (name, log); print("ok   Update button:", name)
+    if box.askyesno.called: assert all(word in box.askyesno.call_args[0][1] for word in ("games, saves", "sign-in", "click Update again and it goes on")), name
 print("ALL PASS")

@@ -11,10 +11,12 @@ Games, saves, the Steam sign-in, Wi-Fi, measured lenses and settings you changed
 | 0.1 or 0.2 | These could not finish an installation. Get the newest version, run `python installer/setup.py remove`, then [install](INSTALL.md) |
 | Nothing yet | [Install](INSTALL.md) |
 
+**On Windows with the setup wizard:** download the newest `SteamOS-q3-Setup.exe` from the [releases](https://github.com/GreenSurge/SteamOS-q3/releases), put it where your old one is, and click **Update**. Then **Test boot** (choose that Wi-Fi is set up already), and **Enable app**. The rest of this page is the same with the command line.
+
 ## Before you start
 
 - The headset is in **Quest OS**, switched on and plugged into the PC. Coming from SteamOS, restart it and wait a minute.
-- Its battery has at least 15 %, and it is not hot.
+- Its battery has at least 50 %. If it is too warm, the installer turns the fan on and tells you to try again in a few minutes.
 - Open a command line in your SteamOS-q3 folder, the one that contains `installer`.
 
 ## From 0.6 or newer
